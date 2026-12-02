@@ -5,10 +5,52 @@
 import frappe
 from frappe.model.document import Document
 from frappe import _
-from frappe.utils import flt, time_diff_in_hours, get_datetime, time_diff, get_link_to_form
+from frappe.utils import cint, flt, time_diff_in_hours, get_datetime, time_diff, get_link_to_form
 from erpnext.manufacturing.doctype.job_card.job_card import JobCard
 
 class QLJobCard(JobCard):
+	def before_save(self):
+		operations = frappe.db.get_value(
+			"BOM Operation",
+			{
+				"parent": self.bom_no,
+				"parenttype": "BOM",
+				"operation": self.operation,
+				"workstation": self.workstation,
+			},
+			["time_in_mins", "worker_standard_time"],
+			as_dict=True,
+		)
+
+		if not operations:
+			frappe.throw(
+				"Operation {0} was not found in BOM {1}.".format(
+					self.operation, self.bom_no
+				)
+			)
+
+		if len(operations) > 1:
+			frappe.throw(
+				"BOM {0} contains more than one row for operation {1}. "
+				"Cannot determine which time standards to use.".format(
+					self.bom_no, self.operation
+				)
+			)
+
+		operation = operations[0]
+		self.standard_time = flt(operation.time_in_mins)
+		self.standard_worker_time = flt(operation.worker_standard_time)
+
+		self.total_worker_time = sum(
+			flt(row.worker) * flt(row.time_in_mins)
+			for row in self.get("time_logs") or []
+		)
+
+		self.time_overrun = cint(self.total_time_in_mins) - cint(self.standard_time)
+		self.worker_time_overrun = (
+			cint(self.total_worker_time) - cint(self.standard_worker_time)
+		)
+	
 	def validate_job_card(self):
 		if not self.time_logs:
 			frappe.throw(_("Time logs are required for {0} {1}")

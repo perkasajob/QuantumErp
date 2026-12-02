@@ -18,9 +18,21 @@ class OperationTooLongError(frappe.ValidationError): pass
 class ItemHasVariantError(frappe.ValidationError): pass
 
 class QLWorkOrder(WorkOrder):
+	def validate(self):
+		super(QLWorkOrder, self).validate()
+
+		if self.status in ("Stopped", "Completed"):
+			self.validate_draft_stock_entries(self.status)
+
 	def update_status(self, status=None):
-		if status == "Stopped":
-			self.validate_draft_stock_entries()
+		# Determine the actual target status
+		target_status = (
+			status if status == "Stopped"
+			else self.get_status(status)
+		)
+
+		if target_status in ("Stopped", "Completed"):
+			self.validate_draft_stock_entries(target_status)
 
 		return super(QLWorkOrder, self).update_status(status)
 
@@ -384,11 +396,52 @@ def create_pick_list(source_name, target_doc=None, for_qty=None):
 @frappe.whitelist()
 def close_work_order(work_order):
 	work_order = frappe.get_doc(json.loads(work_order))
+	work_order.check_permission("write")
+
+	# Validate unsubmitted Stock Entries
+	draft_entries = frappe.get_all(
+		"Stock Entry",
+		filters={
+			"work_order": work_order.name,
+			"docstatus": 0
+		},
+		fields=["name", "purpose"],
+		order_by="creation asc"
+	)
+
+	if draft_entries:
+		entries = "<br>".join([
+			"{} - {}".format(
+				frappe.utils.get_link_to_form(
+					"Stock Entry", se.name
+				),
+				se.purpose
+			)
+			for se in draft_entries
+		])
+
+		frappe.throw(
+			"Cannot close Work Order <b>{0}</b>."
+			"<br><br>"
+			"The following Stock Entries are still in Draft:"
+			"<br><br>{1}<br><br>"
+			"Please submit or delete these Stock Entries "
+			"before closing the Work Order."
+			.format(work_order.name, entries),
+			title="Unsubmitted Stock Entries"
+		)
+
+	# Existing reserved items validation
 	total_reserved_items = 0.0
+
 	for ri in work_order.required_items:
-		total_reserved_items += (ri.reserved_qty + ri.remains_qty )
-	if(total_reserved_items < 0.01)	:
+		total_reserved_items += (
+			ri.reserved_qty + ri.remains_qty
+		)
+
+	if total_reserved_items < 0.01:
 		work_order.db_set("status", "Completed")
+
 	return work_order
 
 @frappe.whitelist()

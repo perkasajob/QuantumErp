@@ -13,36 +13,95 @@ def daily():
 @frappe.whitelist()
 def quality_inspection_scheduler(today=nowdate()):
 	month_map = {'Monthly': 30, 'Quarterly': 3*30, 'Half-yearly': 6*30, 'Yearly': 12*30, '2 Yearly': 2*12*30 }
-	ql_settings = frappe.get_doc('QL Settings')
 
-	qis = frappe.db.sql("""select `tabQuality Inspection`.name as qi, `tabQuality Inspection`.retest_period as retest_period, `tabQuality Inspection`.modified as date, \
-		batch_id, sum(`tabStock Ledger Entry`.actual_qty) as qty \
-		from `tabBatch` \
-			join `tabStock Ledger Entry` ignore index (item_code, warehouse) \
-				on (`tabBatch`.batch_id = `tabStock Ledger Entry`.batch_no ) \
-			join `tabQuality Inspection` ignore index (item_code) \
-				on (`tabBatch`.batch_id = `tabQuality Inspection`.batch_no ) \
-		where (`tabBatch`.expiry_date >= CURDATE()) and `tabStock Ledger Entry`.actual_qty > 0 and `tabQuality Inspection`.retest_period > '' and `tabQuality Inspection`.status = 'Accepted' and `tabQuality Inspection`.retest = 0 \
-		group by batch_id \
-		order by `tabBatch`.expiry_date ASC, `tabBatch`.creation ASC;""", as_dict=True)
+	qis = frappe.db.sql("""
+        SELECT qi.name as qi_name, qi.retest_period, qi.modified as last_inspection_date, qi.batch_no, b.expiry_date,
+            SUM(sle.actual_qty) as current_qty
+        FROM
+            `tabBatch` b
+        INNER JOIN
+            `tabQuality Inspection` qi ON b.name = qi.batch_no
+        INNER JOIN
+            `tabStock Ledger Entry` sle ON b.name = sle.batch_no
+        WHERE
+            b.expiry_date >= CURDATE()
+            AND qi.docstatus = 1
+            AND qi.status = 'Accepted'
+            AND qi.retest = 0
+            AND qi.retest_period IS NOT NULL
+            AND qi.retest_period != ''
+        GROUP BY
+            b.name, qi.name
+        HAVING
+            SUM(sle.actual_qty) > 0""", as_dict=True)
+
+	target_expiry_check = getdate(add_months(today(), 3))
 
 	for qi in qis:
-		datediff = datetime.today() - qi.date
-		days_offset = math.floor(month_map[qi.retest_period] * 0.25)
-		# return {'datediff': datediff, 'days_offset': days_offset}
-		if  (datediff.days + days_offset) % month_map[qi.retest_period] == 0 :
-			qi_doc = frappe.get_doc('Quality Inspection', qi.qi)
-			cnt = frappe.db.count('Quality Inspection', filters={'batch_no': qi_doc.batch_no})
-			new_qi_doc = frappe.copy_doc(qi_doc)
-			new_qi_doc.update({"completion_status": "Not Started", "status": "Rejected", "retest": cnt, "report_date":add_days(datetime.now(), days_offset).date(), "inspected_by": ql_settings.qi_inspected_by_default, "vat": math.ceil(qi.qty/(new_qi_doc.vat_qty or 1)), "received_qty": qi.qty, "retest_period": "" })
-			try:
-				new_qi_doc.insert()
-				new_qi_doc.add_comment('Comment', text=qi_doc.name + ' Scheduled Retest #' + str(cnt))
-				frappe.db.commit()
-			except frappe.DuplicateEntryError:
-				pass
-			except Exception:
-				frappe.db.rollback()
+        should_retest = False
+        days_offset = 0
+
+        # --- Logic A: Retest based on Expiry Date (3 months before expiry) ---
+        if qi.retest_period == "Expiry Date":
+            # Compare dates strictly
+            if getdate(qi.expiry_date) == target_expiry_check:
+                should_retest = True
+
+        # --- Logic B: Retest based on Time Period (Monthly, Yearly, etc) ---
+        # Uncomment below if you want to enable the logic you had commented out
+        # else:
+        #     month_map = {'Monthly': 30, 'Quarterly': 90, 'Half-yearly': 180, 'Yearly': 360, '2 Yearly': 720}
+        #     period_days = month_map.get(qi.retest_period, 0)
+				#     days_offset = math.floor(month_map[qi.retest_period] * 0.25)
+        #     if (datediff.days + days_offset) % month_map[qi.retest_period] == 0 :
+        #         # logic to check if (today - last_inspection) >= period_days
+        #         pass
+
+        if should_retest:
+						ql_settings = frappe.get_doc('QL Settings')
+            create_retest_inspection(qi, ql_settings.qi_inspected_by_default, days_offset)
+
+def create_retest_inspection(qi_data, inspector, offset_days=0):
+    try:
+        # Load the original document
+        original_doc = frappe.get_doc('Quality Inspection', qi_data.qi_name)
+
+        # Calculate Retest Count
+        # Using count implies we want to know how many QIs exist for this batch
+        count = frappe.db.count('Quality Inspection', filters={'batch_no': original_doc.batch_no})
+
+        # Create Copy
+        new_qi_doc = frappe.copy_doc(original_doc)
+
+        # Safety check for VAT/Sampling calculation to avoid DivisionByZero
+        vat_qty_divisor = new_qi_doc.vat_qty if new_qi_doc.vat_qty and new_qi_doc.vat_qty > 0 else 1
+        calculated_vat = math.ceil(qi_data.current_qty / vat_qty_divisor)
+
+        # Update Fields
+        new_qi_doc.update({
+            "completion_status": "Not Started",
+            "status": "Rejected", # Assuming you want it rejected until approved
+            "docstatus": 0, # Ensure it is a draft
+            "retest": count,
+            "report_date": add_days(today(), offset_days),
+            "inspected_by": inspector,
+            "vat": calculated_vat,
+            "received_qty": qi_data.current_qty,
+            "retest_period": "" # Clear this so the new doc doesn't trigger a loop
+        })
+
+        new_qi_doc.insert()
+
+        new_qi_doc.add_comment('Comment', text=f"{original_doc.name} Scheduled Retest #{count}")
+
+        frappe.db.commit()
+
+    except frappe.DuplicateEntryError:
+        # Already exists, just pass
+        frappe.db.rollback()
+    except Exception as e:
+        frappe.db.rollback()
+        frappe.log_error(f"Failed to create retest for {qi_data.qi_name}", str(e))
 
 
 

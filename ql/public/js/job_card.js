@@ -5,9 +5,8 @@ frappe.ui.form.on('Job Card', {
 	refresh(frm) {
 		frm.add_custom_button(__('convert'), function(){
 			uom_convert(frm);
-		});
-	},
-
+		});		
+	}
 })
 
 function uom_convert(frm){

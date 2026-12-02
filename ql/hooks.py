@@ -122,7 +122,10 @@ doc_events = {
 	},
 	"Work Order": {
 		"validate":"ql.ql.work_order.work_order_validate",
-	}
+	},
+	"BOM": {
+        "validate": "ql.ql.bom.set_operation_hour_rates",
+    },
 }
 
 
