@@ -1,8 +1,9 @@
 import frappe
 import json
-from frappe.utils import nowdate, flt
+from frappe.utils import nowdate, flt, cint
 from erpnext import get_company_currency, get_default_company
 from frappe import _
+from frappe.desk.reportview import get_match_cond
 
 logger = frappe.logger("journal_api")
 
@@ -132,84 +133,113 @@ def create_journal_entry(
 		frappe.throw(str(e)) 
 
 
-import frappe
-from frappe.utils import flt
-
 @frappe.whitelist(allow_guest=True)
 def get_item_costs(from_date=None, to_date=None):
-    """
-    Extracts native valuation rate and calculates pure variable COGS 
-    (materials + direct labor from Workstation) per manufactured piece in v12.
-    """
-    items = frappe.db.sql("""
-        SELECT 
-            item_code, 
-            item_name, 
-            valuation_rate, 
+	"""
+	Extracts native valuation rate and calculates pure variable COGS 
+	(materials + direct labor from Workstation) per manufactured piece in v12.
+	"""
+	items = frappe.db.sql("""
+		SELECT 
+			item_code, 
+			item_name, 
+			valuation_rate, 
 			apl_item_code,
-            product_id 
-        FROM 
-            `tabItem`
-        WHERE 
-            is_sales_item = 1 
+			product_id 
+		FROM 
+			`tabItem`
+		WHERE 
+			is_sales_item = 1 
 			AND is_active = 1
-            AND item_group = 'Q1 : Generik'
-    """, as_dict=True)
+			AND item_group = 'Q1 : Generik'
+	""", as_dict=True)
 
-    if not items:
-        return []
+	if not items:
+		return []
 
-    item_codes = tuple([d.item_code for d in items])
-    variable_cost_data = {}
+	item_codes = tuple([d.item_code for d in items])
+	variable_cost_data = {}
 
-    if from_date and to_date and item_codes:
-        # Join Job Card to Workstation to fetch hour_rate_labour
-        manufacture_entries = frappe.db.sql("""
-            SELECT 
-                sed.item_code, 
-                SUM(sed.qty) as total_qty,
-                SUM(sed.amount) as total_material_cost,
-                (
-                    SELECT SUM((jc.total_time_in_mins / 60) * IFNULL(w.hour_rate_labour, 0))
-                    FROM `tabJob Card` jc
-                    JOIN `tabWorkstation` w ON jc.workstation = w.name
-                    WHERE jc.project = se.project AND jc.docstatus = 1
-                ) as total_labor_cost
-            FROM `tabStock Entry Detail` sed
-            JOIN `tabStock Entry` se ON se.name = sed.parent
-            WHERE se.purpose = 'Manufacture' 
-              AND se.docstatus = 1 
-              AND sed.is_finished_item = 1
-              AND sed.item_code IN %s
-              AND se.posting_date BETWEEN %s AND %s
-            GROUP BY sed.item_code, se.project
-        """, (item_codes, from_date, to_date), as_dict=True)
+	if from_date and to_date and item_codes:
+		# Join Job Card to Workstation to fetch hour_rate_labour
+		manufacture_entries = frappe.db.sql("""
+			SELECT 
+				sed.item_code, 
+				SUM(sed.qty) as total_qty,
+				SUM(sed.amount) as total_material_cost,
+				(
+					SELECT SUM((jc.total_time_in_mins / 60) * IFNULL(w.hour_rate_labour, 0))
+					FROM `tabJob Card` jc
+					JOIN `tabWorkstation` w ON jc.workstation = w.name
+					WHERE jc.project = se.project AND jc.docstatus = 1
+				) as total_labor_cost
+			FROM `tabStock Entry Detail` sed
+			JOIN `tabStock Entry` se ON se.name = sed.parent
+			WHERE se.purpose = 'Manufacture' 
+				AND se.docstatus = 1 
+				AND sed.is_finished_item = 1
+				AND sed.item_code IN %s
+				AND se.posting_date BETWEEN %s AND %s
+			GROUP BY sed.item_code, se.project
+		""", (item_codes, from_date, to_date), as_dict=True)
 
-        aggregated_costs = {}
-        for entry in manufacture_entries:
-            ic = entry.item_code
-            if ic not in aggregated_costs:
-                aggregated_costs[ic] = {"qty": 0.0, "total_variable_cost": 0.0}
-            
-            aggregated_costs[ic]["qty"] += flt(entry.total_qty)
-            aggregated_costs[ic]["total_variable_cost"] += (flt(entry.total_material_cost) + flt(entry.total_labor_cost))
+		aggregated_costs = {}
+		for entry in manufacture_entries:
+			ic = entry.item_code
+			if ic not in aggregated_costs:
+				aggregated_costs[ic] = {"qty": 0.0, "total_variable_cost": 0.0}
+			
+			aggregated_costs[ic]["qty"] += flt(entry.total_qty)
+			aggregated_costs[ic]["total_variable_cost"] += (flt(entry.total_material_cost) + flt(entry.total_labor_cost))
 
-        for ic, data in aggregated_costs.items():
-            if data["qty"] > 0:
-                variable_cost_data[ic] = data["total_variable_cost"] / data["qty"]
+		for ic, data in aggregated_costs.items():
+			if data["qty"] > 0:
+				variable_cost_data[ic] = data["total_variable_cost"] / data["qty"]
 
-    payload = []
-    for item in items:
-        calc_var_cogs = variable_cost_data.get(item.item_code)
-        final_var_cogs = calc_var_cogs if calc_var_cogs is not None else flt(item.valuation_rate)
-        
-        payload.append({
-            "item_code": item.item_code,
-            "item_name": item.item_name,
-            "product_id": item.product_id,
+	payload = []
+	for item in items:
+		calc_var_cogs = variable_cost_data.get(item.item_code)
+		final_var_cogs = calc_var_cogs if calc_var_cogs is not None else flt(item.valuation_rate)
+		
+		payload.append({
+			"item_code": item.item_code,
+			"item_name": item.item_name,
+			"product_id": item.product_id,
 			"apl_item_code": item.apl_item_code,
-            "statutory_valuation_rate": flt(item.valuation_rate),
-            "variable_cogs_per_piece": final_var_cogs
-        })
+			"statutory_valuation_rate": flt(item.valuation_rate),
+			"variable_cogs_per_piece": final_var_cogs
+		})
 
-    return payload
+	return payload
+
+@frappe.whitelist()
+def empty_pallet_query(doctype, txt, searchfield, start, page_len, filters):
+	filters = frappe.parse_json(filters) if isinstance(filters, str) else filters
+	company = (filters or {}).get("company")
+
+	if not company or not frappe.has_permission("Warehouse", "read"):
+		return []
+
+	return frappe.db.sql("""
+		SELECT `tabWarehouse`.name
+		FROM `tabWarehouse`
+		WHERE `tabWarehouse`.company = %(company)s
+			AND `tabWarehouse`.warehouse_type = 'Pallet'
+			AND `tabWarehouse`.is_group = 0
+			AND `tabWarehouse`.disabled = 0
+			AND `tabWarehouse`.name LIKE %(txt)s
+			AND NOT EXISTS (
+				SELECT 1
+				FROM `tabBin` AS bin
+				WHERE bin.warehouse = `tabWarehouse`.name
+				AND bin.actual_qty <> 0
+			)
+			{match_cond}
+		ORDER BY `tabWarehouse`.name
+		LIMIT %(start)s, %(page_len)s
+	""".format(match_cond=get_match_cond("Warehouse")), {
+		"company": company,
+		"txt": "%{}%".format(txt or ""),
+		"start": max(0, cint(start)),
+		"page_len": min(100, max(1, cint(page_len))),
+	})

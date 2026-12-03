@@ -10,36 +10,36 @@ from erpnext.manufacturing.doctype.job_card.job_card import JobCard
 
 class QLJobCard(JobCard):
 	def before_save(self):
-		operations = frappe.db.get_value(
+		operations = frappe.get_all(
 			"BOM Operation",
-			{
+			filters={
 				"parent": self.bom_no,
 				"parenttype": "BOM",
 				"operation": self.operation,
 				"workstation": self.workstation,
 			},
-			["time_in_mins", "worker_standard_time"],
-			as_dict=True,
+			fields=["time_in_mins", "worker_standard_time"],
+			limit_page_length=2,
 		)
 
 		if not operations:
 			frappe.throw(
-				"Operation {0} was not found in BOM {1}.".format(
-					self.operation, self.bom_no
+				"No row in BOM {0} matches operation {1} at workstation {2}.".format(
+					self.bom_no, self.operation, self.workstation
 				)
 			)
 
 		if len(operations) > 1:
 			frappe.throw(
-				"BOM {0} contains more than one row for operation {1}. "
+				"Multiple rows in BOM {0} match operation {1} at workstation {2}. "
 				"Cannot determine which time standards to use.".format(
-					self.bom_no, self.operation
+					self.bom_no, self.operation, self.workstation
 				)
 			)
 
 		operation = operations[0]
-		self.standard_time = flt(operation.time_in_mins)
-		self.standard_worker_time = flt(operation.worker_standard_time)
+		self.standard_time = operation.time_in_mins
+		self.standard_worker_time = operation.worker_standard_time
 
 		self.total_worker_time = sum(
 			flt(row.worker) * flt(row.time_in_mins)

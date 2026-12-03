@@ -39,6 +39,8 @@ form_grid_templates = {
 	"items": "templates/form_grid/stock_entry_grid.html"
 }
 
+PERCENTAGES = {"0": 0, "25%": 25, "50%": 50, "75%": 75, "100%": 100}
+
 
 class QLStockEntry(StockController):
 	def __init__(self, *args, **kwargs):
@@ -119,6 +121,7 @@ class QLStockEntry(StockController):
 			self.update_so_in_serial_number()
 			self.update_scrap_percentage()
 			self.update_qi_consume()
+		self.update_warehouse_occupancy()	
 
 
 
@@ -141,6 +144,65 @@ class QLStockEntry(StockController):
 		self.delete_auto_created_batches()
 		self.delete_linked_stock_entry()
 		self.update_work_order()
+
+	def update_warehouse_occupancy(self):
+		sources = {item.s_warehouse for item in self.items if item.s_warehouse}
+		targets = {item.t_warehouse for item in self.items if item.t_warehouse}
+		changes = {}		
+
+		for row in self.get("pallet") or []:
+			name = row.pallet
+
+			if not name or name not in sources | targets:
+				frappe.throw(_("Pallet row {0}: warehouse is not used in Items.").format(row.idx))
+
+			if name in changes:
+				frappe.throw(_("Pallet {0} appears more than once.").format(name))
+
+			added = read_percentage(row.occupancy, _("Space Added"), name)
+			freed = read_percentage(row.get("occupancy_out"), _("Space Freed"), name)
+
+			if added and name not in targets:
+				frappe.throw(_("Pallet {0} must be a target to add occupancy.").format(name))
+
+			if freed and name not in sources:
+				frappe.throw(_("Pallet {0} must be a source to free occupancy.").format(name))
+
+			changes[name] = (added, freed)
+
+		# Use a consistent lock order for transfers involving the same pallets.
+		for name in sorted(changes):
+			added, freed = changes[name]
+			if not added and not freed:
+				continue
+
+			result = frappe.db.sql(
+				"""
+				SELECT warehouse_type, occupancy
+				FROM `tabWarehouse`
+				WHERE name = %s
+				FOR UPDATE
+				""",
+				(name,),
+				as_dict=True,
+			)
+
+			if not result or result[0].warehouse_type != "Pallet":
+				frappe.throw(_("Warehouse {0} must be of type Pallet.").format(name))
+
+			current = read_percentage(result[0].occupancy, _("Warehouse Occupancy"), name)
+			updated = current - freed + added
+
+			if updated < 0 or updated > 100:
+				frappe.throw(
+					_("Pallet {0}: current {1}%, freeing {2}% and adding {3}% "
+					"would result in {4}%. Occupancy must be between 0% and 100%.")
+					.format(name, current, freed, added, updated)
+				)
+
+			if updated != current:
+				value = "{}%".format(updated) if updated else "0"
+				frappe.db.set_value("Warehouse", name, "occupancy", value)
 
 	def set_job_card_data(self):
 		if self.job_card and not self.work_order:
@@ -1820,3 +1882,15 @@ def make_good_receipt(source_name, target_doc=None):
 	}, target_doc, set_missing_values)
 
 	return doclist
+
+def read_percentage(value, field_label, warehouse):
+    if value is None or value == "":
+        return 0
+
+    if value not in PERCENTAGES:
+        frappe.throw(
+            _("Invalid {0} value '{1}' for warehouse {2}.")
+            .format(field_label, value, warehouse)
+        )
+
+    return PERCENTAGES[value]
