@@ -29,13 +29,13 @@ class QLJobCard(JobCard):
 				)
 			)
 
-		if len(operations) > 1:
-			frappe.throw(
-				"Multiple rows in BOM {0} match operation {1} at workstation {2}. "
-				"Cannot determine which time standards to use.".format(
-					self.bom_no, self.operation, self.workstation
-				)
-			)
+		# if len(operations) > 1:
+		# 	frappe.throw(
+		# 		"Multiple rows in BOM {0} match operation {1} at workstation {2}. "
+		# 		"Cannot determine which time standards to use.".format(
+		# 			self.bom_no, self.operation, self.workstation
+		# 		)
+		# 	)
 
 		operation = operations[0]
 		self.standard_time = operation.time_in_mins

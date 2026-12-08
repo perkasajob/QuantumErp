@@ -24,6 +24,162 @@ frappe.ui.form.on('Stock Entry', {
 			frappe.set_route('Form', newdoc.doctype, newdoc.name);
 		});
 	},
+	get_pallets: function (frm) {
+		
+        if (frm.doc.docstatus !== 0) return;
+
+        const sources = new Set();
+        const targets = new Set();
+
+        (frm.doc.items || []).forEach(function (item) {
+            if (item.s_warehouse) sources.add(item.s_warehouse);
+            if (item.t_warehouse) targets.add(item.t_warehouse);
+        });
+
+        const names = Array.from(new Set([...sources, ...targets]));
+
+        function fill_table(pallet_names) {
+            const previous = new Map(
+                (frm.doc.pallet || []).map(row => [row.pallet, row])
+            );
+
+            frm.clear_table('pallet');
+
+            names.filter(name => pallet_names.has(name)).forEach(function (name) {
+                const old = previous.get(name) || {};
+                const row = frm.add_child('pallet');
+
+                row.pallet = name;
+                row.occupancy = targets.has(name) ? (old.occupancy || '0') : '0';
+                row.occupancy_out = sources.has(name) ? (old.occupancy_out || '0') : '0';
+            });
+			console.log("get pallets")
+			console.log(names)
+
+            frm.refresh_field('pallet');
+            frm.dirty();
+        }
+
+        if (!names.length) {
+            fill_table(new Set());
+            return;
+        }
+
+        return frappe.call({
+            method: 'frappe.client.get_list',
+            args: {
+                doctype: 'Warehouse',
+                fields: ['name'],
+                filters: {
+                    name: ['in', names],
+                    warehouse_type: 'Pallet'
+                },
+                limit_page_length: names.length
+            },
+            callback: function (r) {
+                if (!r.exc) {
+                    fill_table(new Set((r.message || []).map(row => row.name)));
+                }
+            }
+        });
+    },
+	setup: function (frm) {
+		const grid = frm.fields_dict.items.grid;		
+	
+		['s_warehouse', 't_warehouse'].forEach(function (fieldname) {
+			const field = grid.get_field(fieldname);
+			const previous_query = field.get_query;
+	
+			field.get_query = function (doc, cdt, cdn) {
+				const maximum = frm._pallet_occupancy_filter;
+	
+				// Use the original Warehouse search until the user applies a filter.
+				if (maximum == null) {
+					if (typeof previous_query === 'function') {
+						return previous_query.call(this, doc, cdt, cdn);
+					}
+					return previous_query;
+				}
+	
+				return {
+					query: 'ql.ql.stock_entry.pallet_warehouse_query',
+					filters: {
+						company: doc.company,
+						occupancy: maximum
+					}
+				};
+			};
+		});
+	},
+	
+	set_pallet_occupancy_filter: function (frm) {
+		if (!frm.doc.company) {
+			frappe.msgprint(__('Select a company first.'));
+			return;
+		}
+	
+		const dialog = new frappe.ui.Dialog({
+			title: __('Filter Pallet Warehouses'),
+			fields: [
+				{
+					fieldname: 'occupancy',
+					fieldtype: 'Select',
+					label: __('Maximum Occupancy'),
+					options: ['0', '25%', '50%', '100%'].join('\n'),
+					default: frm._pallet_occupancy_filter || '0',
+					reqd: 1
+				}
+			],
+			primary_action_label: __('Apply Filter'),
+			primary_action: function (values) {
+				const maximum = values.occupancy;
+				const grid = frm.fields_dict.items.grid;
+				const fieldnames = ['s_warehouse', 't_warehouse'];
+			
+				frm._pallet_occupancy_filter = maximum;
+			
+				function warehouse_query() {
+					return {
+						query: 'ql.ql.stock_entry.pallet_warehouse_query',
+						filters: {
+							company: frm.doc.company,
+							occupancy: frm._pallet_occupancy_filter
+						}
+					};
+				}
+			
+				fieldnames.forEach(function (fieldname) {
+					// Used when Frappe creates a new Warehouse editor.
+					frm.set_query(fieldname, 'items', warehouse_query);
+			
+					// Update editors already created before the user clicked Apply.
+					(grid.grid_rows || []).forEach(function (row) {
+						const column = row.columns && row.columns[fieldname];
+						const inline = (row.on_grid_fields_dict || {})[fieldname]
+							|| (column && column.field);
+						const expanded = row.grid_form
+							&& row.grid_form.fields_dict
+							&& row.grid_form.fields_dict[fieldname];
+			
+						[inline, expanded].forEach(function (control) {
+							if (control) {
+								control.get_query = warehouse_query;
+							}
+						});
+					});
+				});
+			
+				dialog.hide();
+				frappe.show_alert({
+					message: __('Maximum pallet occupancy set to {0}.', [maximum]),
+					indicator: 'green'
+				});
+			}
+		});
+	
+		dialog.show();
+	},
+
 	refresh(frm) {
 		set_auto_batch_insp_btn(frm)
 		set_vol_calc(frm)
