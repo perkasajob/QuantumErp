@@ -4,17 +4,17 @@ import frappe, math
 from frappe.utils.background_jobs import enqueue
 from frappe.utils import nowdate, date_diff, add_months, today, getdate, add_days, flt, get_last_day
 from frappe.desk.doctype.notification_log.notification_log import enqueue_create_notification,\
-	get_title, get_title_html
+    get_title, get_title_html
 from datetime import datetime
 
 def daily():
-	quality_inspection_scheduler()
+    quality_inspection_scheduler()
 
 @frappe.whitelist()
 def quality_inspection_scheduler(today=nowdate()):
-	month_map = {'Monthly': 30, 'Quarterly': 3*30, 'Half-yearly': 6*30, 'Yearly': 12*30, '2 Yearly': 2*12*30 }
+    month_map = {'Monthly': 30, 'Quarterly': 3*30, 'Half-yearly': 6*30, 'Yearly': 12*30, '2 Yearly': 2*12*30 }
 
-	qis = frappe.db.sql("""
+    qis = frappe.db.sql("""
         SELECT qi.name as qi_name, qi.retest_period, qi.modified as last_inspection_date, qi.batch_no, b.expiry_date,
             SUM(sle.actual_qty) as current_qty
         FROM
@@ -35,9 +35,9 @@ def quality_inspection_scheduler(today=nowdate()):
         HAVING
             SUM(sle.actual_qty) > 0""", as_dict=True)
 
-	target_expiry_check = getdate(add_months(today(), 3))
+    target_expiry_check = getdate(add_months(today(), 3))
 
-	for qi in qis:
+    for qi in qis:
         should_retest = False
         days_offset = 0
 
@@ -52,13 +52,13 @@ def quality_inspection_scheduler(today=nowdate()):
         # else:
         #     month_map = {'Monthly': 30, 'Quarterly': 90, 'Half-yearly': 180, 'Yearly': 360, '2 Yearly': 720}
         #     period_days = month_map.get(qi.retest_period, 0)
-				#     days_offset = math.floor(month_map[qi.retest_period] * 0.25)
+                #     days_offset = math.floor(month_map[qi.retest_period] * 0.25)
         #     if (datediff.days + days_offset) % month_map[qi.retest_period] == 0 :
         #         # logic to check if (today - last_inspection) >= period_days
         #         pass
 
         if should_retest:
-						ql_settings = frappe.get_doc('QL Settings')
+            ql_settings = frappe.get_doc('QL Settings')
             create_retest_inspection(qi, ql_settings.qi_inspected_by_default, days_offset)
 
 def create_retest_inspection(qi_data, inspector, offset_days=0):
@@ -106,46 +106,46 @@ def create_retest_inspection(qi_data, inspector, offset_days=0):
 
 
 def expire_dx_adv(today=nowdate()):
-	for i in range(2):
-		adv_idx = str(i)
-		# advs = frappe.get_list('Adv Item', filters=[['parentfield','=','adv'+ adv_idx],['date','<=',today], ['type','in',['AC','AT']]], fields=['*'])
-		advs = frappe.get_list('Adv Item', filters=[['parentfield','=','adv'+ adv_idx], ['date','<=',today]], fields=['*'])
+    for i in range(2):
+        adv_idx = str(i)
+        # advs = frappe.get_list('Adv Item', filters=[['parentfield','=','adv'+ adv_idx],['date','<=',today], ['type','in',['AC','AT']]], fields=['*'])
+        advs = frappe.get_list('Adv Item', filters=[['parentfield','=','adv'+ adv_idx], ['date','<=',today]], fields=['*'])
 
-		for adv in advs:
-			# idx = frappe.db.count('SP', {'parent': adv.parent, 'parentfield': 'loan' + suffix })
-			# adv = frappe.get_doc("Adv Item", adv.name)
-			dx = frappe.get_doc(adv.parenttype, adv.parent)
-			dx.append('mkt'+adv.line ,{'date':adv.date,'number': adv.number, 'dppu': adv.dppu, 'type':adv.type, 'line': adv.line, 'note': adv.note, 'territory': adv.territory})
-			dx.validate()
-			dx.save()
-			dppu = frappe.get_doc('DPPU', adv.dppu)
-			mkt = frappe.get_doc({'doctype': 'Mkt','date':adv.date,'number': adv.number, 'dppu': adv.dppu, 'line': adv.line, 'note': adv.note, 'territory': adv.territory, 'dx': dx.name, 'dm': dppu.dm_user, 'sm': dppu.sm_user, 'mr': dppu.mr_user}).insert(ignore_permissions=True)
-			mkt.submit()
-			Event_doc, message = make_to_do(adv.parent, adv.owner, adv.dppu)
-			#frappe.delete_doc("SP", adv.name)
-			notification_doc = {
-				'type': 'To Do',
-				'document_type': "",
-				'document_name': Event_doc.name,
-				'subject': message,
-				'from_user': "Administrator",
-				'email_content': '<div>{}</div>'.format(message)
-			}
+        for adv in advs:
+            # idx = frappe.db.count('SP', {'parent': adv.parent, 'parentfield': 'loan' + suffix })
+            # adv = frappe.get_doc("Adv Item", adv.name)
+            dx = frappe.get_doc(adv.parenttype, adv.parent)
+            dx.append('mkt'+adv.line ,{'date':adv.date,'number': adv.number, 'dppu': adv.dppu, 'type':adv.type, 'line': adv.line, 'note': adv.note, 'territory': adv.territory})
+            dx.validate()
+            dx.save()
+            dppu = frappe.get_doc('DPPU', adv.dppu)
+            mkt = frappe.get_doc({'doctype': 'Mkt','date':adv.date,'number': adv.number, 'dppu': adv.dppu, 'line': adv.line, 'note': adv.note, 'territory': adv.territory, 'dx': dx.name, 'dm': dppu.dm_user, 'sm': dppu.sm_user, 'mr': dppu.mr_user}).insert(ignore_permissions=True)
+            mkt.submit()
+            Event_doc, message = make_to_do(adv.parent, adv.owner, adv.dppu)
+            #frappe.delete_doc("SP", adv.name)
+            notification_doc = {
+                'type': 'To Do',
+                'document_type': "",
+                'document_name': Event_doc.name,
+                'subject': message,
+                'from_user': "Administrator",
+                'email_content': '<div>{}</div>'.format(message)
+            }
 
-			enqueue_create_notification(adv.owner, notification_doc)
+            enqueue_create_notification(adv.owner, notification_doc)
 
-	frappe.db.commit()
+    frappe.db.commit()
 
-	return {"status" : "success"}
+    return {"status" : "success"}
 
 def make_to_do(dx, user, dppu):
-	message = "Dx {} Installment from DPPU {} is overdue".format(dx, dppu)
-	Event_doc=frappe.new_doc("ToDo")
-	Event_doc.status="Open"
-	Event_doc.priority="Medium"
-	Event_doc.allocated_to=user
-	Event_doc.date=nowdate()
-	Event_doc.description=(message)
-	Event_doc.flags.ignore_mandatory = True
-	Event_doc.save()
-	return Event_doc, message
+    message = "Dx {} Installment from DPPU {} is overdue".format(dx, dppu)
+    Event_doc=frappe.new_doc("ToDo")
+    Event_doc.status="Open"
+    Event_doc.priority="Medium"
+    Event_doc.allocated_to=user
+    Event_doc.date=nowdate()
+    Event_doc.description=(message)
+    Event_doc.flags.ignore_mandatory = True
+    Event_doc.save()
+    return Event_doc, message

@@ -6,16 +6,24 @@
  "engine": "InnoDB",
  "field_order": [
   "naming_series",
+  "company",
   "item_group",
   "group_pareto",
   "total_planned_qty",
   "column_break_2",
   "confidence_level",
+  "planning_horizon_months",
+  "qc_lead_time_days",
+  "effective_lead_time_days",
+  "include_dist_stock",
   "recommend_prod_qty",
   "total_batch_qty",
   "section_break_7",
   "planned_qty",
   "note",
+  "mr_plan_section",
+  "for_warehouse",
+  "mr_items",
   "section_break_2",
   "target_date",
   "pm",
@@ -28,19 +36,25 @@
   "section_break_11",
   "prev_month_forecast",
   "forecast",
+  "statistical_forecast",
+  "forecast_method",
   "column_break_13",
   "prev_month_rofo",
   "rofo",
+  "consensus_forecast",
   "stock_section",
   "work_in_progress",
   "apl",
   "dnr",
   "total_stock",
+  "open_supply_qty",
+  "reserved_so_qty",
   "column_break_17",
   "production_output",
   "ppg",
   "tsj",
   "min_safety_stock_qty",
+  "safety_stock_ams3_qty",
   "ref_safety_stock",
   "sales_section",
   "total_sales",
@@ -56,6 +70,12 @@
   {
    "fieldname": "section_break_2",
    "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "company",
+   "fieldtype": "Link",
+   "label": "Company",
+   "options": "Company"
   },
   {
    "fieldname": "target_date",
@@ -112,9 +132,29 @@
    "label": "Forecast"
   },
   {
+   "fieldname": "statistical_forecast",
+   "fieldtype": "Float",
+   "label": "Statistical Forecast",
+   "precision": "2",
+   "read_only": 1
+  },
+  {
+   "fieldname": "forecast_method",
+   "fieldtype": "Data",
+   "label": "Forecast Method",
+   "read_only": 1
+  },
+  {
    "fieldname": "rofo",
    "fieldtype": "Read Only",
    "label": "ROFO"
+  },
+  {
+   "fieldname": "consensus_forecast",
+   "fieldtype": "Float",
+   "label": "Consensus Demand",
+   "precision": "2",
+   "read_only": 1
   },
   {
    "fieldname": "stock_section",
@@ -130,6 +170,20 @@
    "fieldname": "dnr",
    "fieldtype": "Read Only",
    "label": "DNR"
+  },
+  {
+   "fieldname": "open_supply_qty",
+   "fieldtype": "Float",
+   "label": "Open WO / Subcontract PO / MR",
+   "precision": "2",
+   "read_only": 1
+  },
+  {
+   "fieldname": "reserved_so_qty",
+   "fieldtype": "Float",
+   "label": "Reserved SO Qty",
+   "precision": "2",
+   "read_only": 1
   },
   {
    "fieldname": "column_break_17",
@@ -181,10 +235,34 @@
    "label": "Safety Stock AMS3"
   },
   {
+   "fieldname": "safety_stock_ams3_qty",
+   "fieldtype": "Float",
+   "label": "Safety Stock Qty (AMS3)",
+   "precision": "2",
+   "read_only": 1
+  },
+  {
    "fieldname": "planned_qty",
    "fieldtype": "Table",
    "label": "Planned Qty",
    "options": "Planned Qty Details"
+  },
+  {
+   "fieldname": "mr_plan_section",
+   "fieldtype": "Section Break",
+   "label": "Material Request Plan"
+  },
+  {
+   "fieldname": "for_warehouse",
+   "fieldtype": "Link",
+   "label": "Default RM Warehouse",
+   "options": "Warehouse"
+  },
+  {
+   "fieldname": "mr_items",
+   "fieldtype": "Table",
+   "label": "Planned Material Requests",
+   "options": "PPP Material Request Plan"
   },
   {
    "fieldname": "amended_from",
@@ -239,6 +317,31 @@
    "label": "Confidence Level",
    "options": "84%\n90%\n95%\n99%",
    "reqd": 1
+  },
+  {
+   "default": "1",
+   "fieldname": "planning_horizon_months",
+   "fieldtype": "Float",
+   "label": "Planning Horizon (Months)",
+   "precision": "2"
+  },
+  {
+   "default": "0",
+   "fieldname": "qc_lead_time_days",
+   "fieldtype": "Int",
+   "label": "QC / Release Buffer (Days)"
+  },
+  {
+   "fieldname": "effective_lead_time_days",
+   "fieldtype": "Int",
+   "label": "Effective Lead Time (Days)",
+   "read_only": 1
+  },
+  {
+   "default": "1",
+   "fieldname": "include_dist_stock",
+   "fieldtype": "Check",
+   "label": "Include Distributor Stock"
   },
   {
    "fieldname": "min_safety_stock_qty",
@@ -299,7 +402,7 @@
   }
  ],
  "is_submittable": 1,
- "modified": "2026-03-17 14:34:06.106849",
+ "modified": "2026-12-03 07:35:00.000000",
  "modified_by": "Administrator",
  "module": "QL",
  "name": "Pre Production Plan",
@@ -315,6 +418,8 @@
    "report": 1,
    "role": "System Manager",
    "share": 1,
+   "submit": 1,
+   "cancel": 1,
    "write": 1
   },
   {
