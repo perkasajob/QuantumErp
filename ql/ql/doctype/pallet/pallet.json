@@ -4,38 +4,45 @@
  "editable_grid": 1,
  "engine": "InnoDB",
  "field_order": [
-  "pallet",
-  "occupancy",
-  "occupancy_out"
+  "s_pallet",
+  "occupancy_out",
+  "t_pallet",
+  "occupancy_in"
  ],
  "fields": [
-  {
-   "fieldname": "pallet",
-   "fieldtype": "Link",
-   "in_list_view": 1,
-   "label": "Pallet",
-   "options": "Warehouse",
-   "reqd": 1
-  },
-  {
-   "fieldname": "occupancy",
-   "fieldtype": "Select",
-   "in_list_view": 1,
-   "label": "Space Added",
-   "no_copy": 1,
-   "options": "0\n25%\n50%\n75%\n100%",
-   "print_hide": 1
-  },
   {
    "fieldname": "occupancy_out",
    "fieldtype": "Select",
    "in_list_view": 1,
    "label": "Space Freed",
    "options": "0\n25%\n50%\n75%\n100%"
+  },
+  {
+   "fieldname": "s_pallet",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "Pallet Source",
+   "options": "Warehouse"
+  },
+  {
+   "fieldname": "t_pallet",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "Pallet Target",
+   "options": "Warehouse"
+  },
+  {
+   "fieldname": "occupancy_in",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "Space Added",
+   "no_copy": 1,
+   "options": "0\n25%\n50%\n75%\n100%",
+   "print_hide": 1
   }
  ],
  "istable": 1,
- "modified": "2026-12-02 18:53:01.596734",
+ "modified": "2026-12-15 15:47:43.660471",
  "modified_by": "Administrator",
  "module": "QL",
  "name": "Pallet",

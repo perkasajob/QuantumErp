@@ -1947,7 +1947,7 @@ def pallet_warehouse_query(doctype, txt, searchfield, start, page_len, filters):
     max_occupancy = PERCENTAGES[selected]
     allowed_values = [
         label for label, percent in PERCENTAGES.items()
-        if percent <= max_occupancy
+        if percent <= 100-max_occupancy
     ]
 
     warehouse_filters = [
@@ -1955,7 +1955,7 @@ def pallet_warehouse_query(doctype, txt, searchfield, start, page_len, filters):
         ["Warehouse", "warehouse_type", "=", "PALLET"],
         ["Warehouse", "is_group", "=", 0],
         ["Warehouse", "disabled", "=", 0],
-        ["Warehouse", "name", "like", "%{}%".format(txt or "")],
+        ["Warehouse", "name", "like", "{}%".format(txt or "")],
     ]
 
     # Include pallets within the selected limit and pallets with blank occupancy.

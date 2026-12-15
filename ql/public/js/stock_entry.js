@@ -125,7 +125,7 @@ frappe.ui.form.on('Stock Entry', {
 					fieldname: 'occupancy',
 					fieldtype: 'Select',
 					label: __('Maximum Occupancy'),
-					options: ['0', '25%', '50%', '100%'].join('\n'),
+					options: ['0', '25%', '50%', '75%', '100%'].join('\n'),
 					default: frm._pallet_occupancy_filter || '0',
 					reqd: 1
 				}
