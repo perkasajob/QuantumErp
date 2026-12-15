@@ -25,64 +25,64 @@ frappe.ui.form.on('Stock Entry', {
 		});
 	},
 	get_pallets: function (frm) {
-		
-        if (frm.doc.docstatus !== 0) return;
+		if (frm.doc.docstatus !== 0) return;
 
-        const sources = new Set();
-        const targets = new Set();
+		const doc = frm.doc;
+		const items = doc.items || [];
+		const names = new Set();
+		items.forEach(function (item) {
+			if (item.s_warehouse) names.add(item.s_warehouse);
+			if (item.t_warehouse) names.add(item.t_warehouse);
+		});
 
-        (frm.doc.items || []).forEach(function (item) {
-            if (item.s_warehouse) sources.add(item.s_warehouse);
-            if (item.t_warehouse) targets.add(item.t_warehouse);
-        });
+		function fill_table(pallets) {
+			if (frm.doc !== doc || doc.docstatus !== 0) return;
+			const previous = (doc.pallet || []).slice();
+			frm.clear_table('pallet');
 
-        const names = Array.from(new Set([...sources, ...targets]));
+			items.forEach(function (item, index) {
+				const old = previous[index] || {};
+				const row = frm.add_child('pallet');
+				row.s_pallet = pallets.has(item.s_warehouse) ? item.s_warehouse : '';
+				row.t_pallet = pallets.has(item.t_warehouse) ? item.t_warehouse : '';
 
-        function fill_table(pallet_names) {
-            const previous = new Map(
-                (frm.doc.pallet || []).map(row => [row.pallet, row])
-            );
+				// Never carry a percentage over to another warehouse.
+				row.occupancy_out = row.s_pallet && row.s_pallet === old.s_pallet
+					? (old.occupancy_out || '0') : '0';
+				row.occupancy_in = row.t_pallet && row.t_pallet === old.t_pallet
+					? (old.occupancy_in || '0') : '0';
+			});
+			frm.refresh_field('pallet');
+			frm.dirty();
+		}
 
-            frm.clear_table('pallet');
+		if (!names.size) {
+			fill_table(new Set());
+			return;
+		}
 
-            names.filter(name => pallet_names.has(name)).forEach(function (name) {
-                const old = previous.get(name) || {};
-                const row = frm.add_child('pallet');
-
-                row.pallet = name;
-                row.occupancy = targets.has(name) ? (old.occupancy || '0') : '0';
-                row.occupancy_out = sources.has(name) ? (old.occupancy_out || '0') : '0';
-            });
-			console.log("get pallets")
-			console.log(names)
-
-            frm.refresh_field('pallet');
-            frm.dirty();
-        }
-
-        if (!names.length) {
-            fill_table(new Set());
-            return;
-        }
-
-        return frappe.call({
-            method: 'frappe.client.get_list',
-            args: {
-                doctype: 'Warehouse',
-                fields: ['name'],
-                filters: {
-                    name: ['in', names],
-                    warehouse_type: 'Pallet'
-                },
-                limit_page_length: names.length
-            },
-            callback: function (r) {
-                if (!r.exc) {
-                    fill_table(new Set((r.message || []).map(row => row.name)));
-                }
-            }
-        });
-    },
+		return frappe.call({
+			method: 'frappe.client.get_list',
+			freeze: true,
+			args: {
+				doctype: 'Warehouse',
+				fields: ['name', 'warehouse_type'],
+				filters: {name: ['in', Array.from(names)]},
+				limit_page_length: names.size
+			},
+			callback: function (r) {
+				if (r.exc) return;
+				const warehouses = r.message || [];
+				if (warehouses.length !== names.size) {
+					frappe.msgprint(__('Check the warehouses in Items and your Warehouse permissions.'));
+					return;
+				}
+				fill_table(new Set(warehouses
+					.filter(w => w.warehouse_type === 'PALLET')
+					.map(w => w.name)));
+			}
+		});
+	},
 	setup: function (frm) {
 		const grid = frm.fields_dict.items.grid;		
 	
