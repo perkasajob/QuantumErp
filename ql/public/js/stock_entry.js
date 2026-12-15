@@ -37,10 +37,13 @@ frappe.ui.form.on('Stock Entry', {
 
 		function fill_table(pallets) {
 			if (frm.doc !== doc || doc.docstatus !== 0) return;
-			const previous = (doc.pallet || []).slice();
+			const previous = (doc.pallet || []).filter(row => row.s_pallet || row.t_pallet);
 			frm.clear_table('pallet');
 
-			items.forEach(function (item, index) {
+			const palletItems = items.filter(item =>
+				pallets.has(item.s_warehouse) || pallets.has(item.t_warehouse)
+			);
+			palletItems.forEach(function (item, index) {
 				const old = previous[index] || {};
 				const row = frm.add_child('pallet');
 				row.s_pallet = pallets.has(item.s_warehouse) ? item.s_warehouse : '';
