@@ -203,7 +203,7 @@ class QLStockEntry(StockController):
 				update_modified=False,
 			)
 
-	def get_pallet_changes(self):
+	def get_pallet_changes(self, posted=False):
 		rows = self.get("pallet") or []
 		if not rows:
 			return {}
@@ -220,15 +220,22 @@ class QLStockEntry(StockController):
 		rows = [row for row in rows if row.s_pallet or row.t_pallet
 			or row.occupancy_in not in (None, "", "0")
 			or row.occupancy_out not in (None, "", "0")]
-		items = [item for item in self.items
-			if item.s_warehouse in pallets or item.t_warehouse in pallets]
-		if len(rows) != len(items):
-			frappe.throw(_("Pallet rows must match the items using pallets. Click Get Pallets again."))
-
-		changes = {}
-		for idx, (item, row) in enumerate(zip(items, rows), 1):
+		pairs = []
+		for item in self.items:
 			source = item.s_warehouse if item.s_warehouse in pallets else None
 			target = item.t_warehouse if item.t_warehouse in pallets else None
+			if source or target:
+				pairs.append((source, target))
+
+		# Reverse every original amount on older submissions with repeated pairs.
+		if not posted or len(rows) != len(pairs):
+			pairs = list(dict.fromkeys(pairs))
+		if len(rows) != len(pairs):
+			frappe.throw(_("Pallet rows must match the pallet pairs in Items. Click Get Pallets again."))
+
+		changes = {}
+		for idx, (pair, row) in enumerate(zip(pairs, rows), 1):
+			source, target = pair
 			if (row.s_pallet or None) != source or (row.t_pallet or None) != target:
 				frappe.throw(_("Pallet row {0} differs from Items. Click Get Pallets again.").format(idx))
 
@@ -250,7 +257,7 @@ class QLStockEntry(StockController):
 		# columns after a DocType sync, but omits them from the new metadata.
 		rows = self.get("pallet") or []
 		if any(row.s_pallet or row.t_pallet for row in rows):
-			return self.get_pallet_changes()
+			return self.get_pallet_changes(posted=True)
 
 		columns = frappe.db.get_table_columns("Pallet")
 		if {"pallet", "occupancy"}.issubset(columns):
