@@ -25,7 +25,10 @@ frappe.ui.form.on('Stock Entry', {
 		});
 	},
 	get_pallets: function (frm) {
-		if (frm.doc.docstatus !== 0) return;
+		if (Number(frm.doc.docstatus) !== 0) {
+			frappe.msgprint(__('Get Pallets is available on draft Stock Entries.'));
+			return;
+		}
 
 		const doc = frm.doc;
 		const items = doc.items || [];
@@ -36,7 +39,7 @@ frappe.ui.form.on('Stock Entry', {
 		});
 
 		function fill_table(pallets) {
-			if (frm.doc !== doc || doc.docstatus !== 0) return;
+			if (frm.doc !== doc || Number(doc.docstatus) !== 0) return;
 			const previous = (doc.pallet || []).filter(row => row.s_pallet || row.t_pallet);
 			frm.clear_table('pallet');
 
@@ -57,6 +60,16 @@ frappe.ui.form.on('Stock Entry', {
 			});
 			frm.refresh_field('pallet');
 			frm.dirty();
+			if (palletItems.length) {
+				frappe.show_alert({
+					message: __('Pallet rows loaded: {0}', [palletItems.length]),
+					indicator: 'green'
+				});
+			} else {
+				frappe.msgprint(names.size
+					? __('No accessible PALLET warehouses found. Check the warehouse types and your Warehouse permissions.')
+					: __('Select a source or target warehouse in Items first.'));
+			}
 		}
 
 		if (!names.size) {
@@ -69,20 +82,31 @@ frappe.ui.form.on('Stock Entry', {
 			freeze: true,
 			args: {
 				doctype: 'Warehouse',
-				fields: ['name', 'warehouse_type'],
-				filters: {name: ['in', Array.from(names)]},
+				fields: ['name'],
+				filters: {
+					name: ['in', Array.from(names)],
+					warehouse_type: 'PALLET'
+				},
 				limit_page_length: names.size
 			},
 			callback: function (r) {
 				if (r.exc) return;
-				const warehouses = r.message || [];
-				if (warehouses.length !== names.size) {
-					frappe.msgprint(__('Check the warehouses in Items and your Warehouse permissions.'));
+				if (!Array.isArray(r.message)) {
+					frappe.msgprint(__('Warehouse lookup failed. Please try again.'));
 					return;
 				}
-				fill_table(new Set(warehouses
-					.filter(w => w.warehouse_type === 'PALLET')
-					.map(w => w.name)));
+				if (frm.doc !== doc || Number(doc.docstatus) !== 0) return;
+				if (!r.message.length && (doc.pallet || []).some(row =>
+					(row.occupancy_in && row.occupancy_in !== '0') ||
+					(row.occupancy_out && row.occupancy_out !== '0')
+				)) {
+					frappe.confirm(
+						__('No accessible PALLET warehouses found. Clear existing pallet percentages?'),
+						() => fill_table(new Set())
+					);
+					return;
+				}
+				fill_table(new Set(r.message.map(w => w.name)));
 			}
 		});
 	},
