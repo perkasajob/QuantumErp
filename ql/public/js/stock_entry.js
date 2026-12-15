@@ -40,29 +40,43 @@ frappe.ui.form.on('Stock Entry', {
 
 		function fill_table(pallets) {
 			if (frm.doc !== doc || Number(doc.docstatus) !== 0) return;
-			const previous = (doc.pallet || []).filter(row => row.s_pallet || row.t_pallet);
+			const pairs = new Map();
+			for (const item of items) {
+				const source = pallets.has(item.s_warehouse) ? item.s_warehouse : '';
+				const target = pallets.has(item.t_warehouse) ? item.t_warehouse : '';
+				if (!source && !target) continue;
+
+				const key = JSON.stringify([source, target]);
+				if (!pairs.has(key)) {
+					pairs.set(key, {s_pallet: source, t_pallet: target, freed: 0, added: 0});
+				}
+			}
+
+			// Preserve amounts by pair, including older drafts with one row per item.
+			for (const old of doc.pallet || []) {
+				const pair = pairs.get(JSON.stringify([old.s_pallet || '', old.t_pallet || '']));
+				if (!pair) continue;
+				if (pair.s_pallet) pair.freed += parseInt(old.occupancy_out || '0', 10);
+				if (pair.t_pallet) pair.added += parseInt(old.occupancy_in || '0', 10);
+				if (pair.freed > 100 || pair.added > 100) {
+					frappe.msgprint(__('Combined occupancy exceeds 100%. Review the duplicate pallet rows.'));
+					return;
+				}
+			}
+
 			frm.clear_table('pallet');
-
-			const palletItems = items.filter(item =>
-				pallets.has(item.s_warehouse) || pallets.has(item.t_warehouse)
-			);
-			palletItems.forEach(function (item, index) {
-				const old = previous[index] || {};
+			for (const pair of pairs.values()) {
 				const row = frm.add_child('pallet');
-				row.s_pallet = pallets.has(item.s_warehouse) ? item.s_warehouse : '';
-				row.t_pallet = pallets.has(item.t_warehouse) ? item.t_warehouse : '';
-
-				// Never carry a percentage over to another warehouse.
-				row.occupancy_out = row.s_pallet && row.s_pallet === old.s_pallet
-					? (old.occupancy_out || '0') : '0';
-				row.occupancy_in = row.t_pallet && row.t_pallet === old.t_pallet
-					? (old.occupancy_in || '0') : '0';
-			});
+				row.s_pallet = pair.s_pallet;
+				row.t_pallet = pair.t_pallet;
+				row.occupancy_out = pair.freed ? pair.freed + '%' : '0';
+				row.occupancy_in = pair.added ? pair.added + '%' : '0';
+			}
 			frm.refresh_field('pallet');
 			frm.dirty();
-			if (palletItems.length) {
+			if (pairs.size) {
 				frappe.show_alert({
-					message: __('Pallet rows loaded: {0}', [palletItems.length]),
+					message: __('Pallet rows loaded: {0}', [pairs.size]),
 					indicator: 'green'
 				});
 			} else {
