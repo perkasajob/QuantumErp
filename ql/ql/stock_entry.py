@@ -208,9 +208,6 @@ class QLStockEntry(StockController):
 		if not rows:
 			return {}
 
-		if len(rows) != len(self.items):
-			frappe.throw(_("Items and Pallet row counts differ. Click Get Pallets again."))
-
 		names = {name for item in self.items
 			for name in (item.s_warehouse, item.t_warehouse) if name}
 		pallets = set()
@@ -219,9 +216,17 @@ class QLStockEntry(StockController):
 				filters={"name": ["in", list(names)], "warehouse_type": "PALLET"},
 				fields=["name"])}
 
-		# Keep the two tables aligned by position, including non-pallet rows.
+		# Older entries may still contain empty placeholders between pallet rows.
+		rows = [row for row in rows if row.s_pallet or row.t_pallet
+			or row.occupancy_in not in (None, "", "0")
+			or row.occupancy_out not in (None, "", "0")]
+		items = [item for item in self.items
+			if item.s_warehouse in pallets or item.t_warehouse in pallets]
+		if len(rows) != len(items):
+			frappe.throw(_("Pallet rows must match the items using pallets. Click Get Pallets again."))
+
 		changes = {}
-		for idx, (item, row) in enumerate(zip(self.items, rows), 1):
+		for idx, (item, row) in enumerate(zip(items, rows), 1):
 			source = item.s_warehouse if item.s_warehouse in pallets else None
 			target = item.t_warehouse if item.t_warehouse in pallets else None
 			if (row.s_pallet or None) != source or (row.t_pallet or None) != target:
