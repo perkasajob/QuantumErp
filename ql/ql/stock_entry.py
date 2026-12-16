@@ -3,6 +3,7 @@
 # License: GNU General Public License v3. See license.txt
 
 from __future__ import unicode_literals
+import re
 import frappe, erpnext
 import frappe.defaults
 from frappe import _
@@ -39,6 +40,7 @@ form_grid_templates = {
 	"items": "templates/form_grid/stock_entry_grid.html"
 }
 
+PALLET_PREFIX = re.compile(r"^[A-Z]\.\d{2}[A-Z]\.\d{2}\.\d{2}", re.ASCII)
 PERCENTAGES = {"0": 0, "25%": 25, "50%": 50, "75%": 75, "100%": 100}
 
 
@@ -163,7 +165,7 @@ class QLStockEntry(StockController):
 
 			result = frappe.db.sql(
 				"""
-				SELECT warehouse_type, occupancy
+				SELECT occupancy
 				FROM `tabWarehouse`
 				WHERE name = %s
 				FOR UPDATE
@@ -172,8 +174,8 @@ class QLStockEntry(StockController):
 				as_dict=True,
 			)
 
-			if not result or result[0].warehouse_type != "PALLET":
-				frappe.throw(_("Warehouse {0} must be of type PALLET.").format(name))
+			if not result:
+				frappe.throw(_("Warehouse {0} does not exist.").format(name))
 
 			current = read_percentage(
 				result[0].occupancy, _("Warehouse Occupancy"), name
@@ -208,48 +210,30 @@ class QLStockEntry(StockController):
 		if not rows:
 			return {}
 
-		names = {name for item in self.items
-			for name in (item.s_warehouse, item.t_warehouse) if name}
-		pallets = set()
-		if names:
-			pallets = {w.name for w in frappe.get_all("Warehouse",
-				filters={"name": ["in", list(names)], "warehouse_type": "PALLET"},
-				fields=["name"])}
-
-		# Older entries may still contain empty placeholders between pallet rows.
-		rows = [row for row in rows if row.s_pallet or row.t_pallet
-			or row.occupancy_in not in (None, "", "0")
-			or row.occupancy_out not in (None, "", "0")]
-		pairs = []
-		for item in self.items:
-			source = item.s_warehouse if item.s_warehouse in pallets else None
-			target = item.t_warehouse if item.t_warehouse in pallets else None
-			if source or target:
-				pairs.append((source, target))
-
-		# Reverse every original amount on older submissions with repeated pairs.
-		if not posted or len(rows) != len(pairs):
-			pairs = list(dict.fromkeys(pairs))
-		if len(rows) != len(pairs):
-			frappe.throw(_("Pallet rows must match the pallet pairs in Items. Click Get Pallets again."))
-
+		# Match each direction independently. Older posted rows may repeat a pallet.
+		sources = {item.s_warehouse for item in self.items if PALLET_PREFIX.match(item.s_warehouse or "")}
+		targets = {item.t_warehouse for item in self.items if PALLET_PREFIX.match(item.t_warehouse or "")}
 		changes = {}
-		for idx, (pair, row) in enumerate(zip(pairs, rows), 1):
-			source, target = pair
-			if (row.s_pallet or None) != source or (row.t_pallet or None) != target:
-				frappe.throw(_("Pallet row {0} differs from Items. Click Get Pallets again.").format(idx))
+		for idx, row in enumerate(rows, 1):
+			source, target = row.s_pallet, row.t_pallet
+			if not posted:
+				if (source and source not in sources) or (target and target not in targets):
+					frappe.throw(_("Pallet row {0} has a duplicate or unmatched warehouse. Click Get Pallets again.").format(idx))
+				sources.discard(source)
+				targets.discard(target)
 
 			freed = read_percentage(row.occupancy_out, _("Space Freed"), source)
 			added = read_percentage(row.occupancy_in, _("Space Added"), target)
 			if (freed and not source) or (added and not target):
 				frappe.throw(_("Row {0}: enter space only on a side with a pallet.").format(idx))
 
-			# Each warehouse is locked and updated once, even across multiple items.
 			if source:
 				changes.setdefault(source, [0, 0])[1] += freed
 			if target:
 				changes.setdefault(target, [0, 0])[0] += added
 
+		if not posted and (sources or targets):
+			frappe.throw(_("Some pallet warehouses are missing. Click Get Pallets again."))
 		return changes
 
 	def get_posted_pallet_changes(self):
