@@ -165,6 +165,7 @@ override_whitelisted_methods = {
 }
 
 override_doctype_class = {
+	'BOM': 'ql.ql.bom.QLBOM',
 	'Work Order': 'ql.ql.work_order.QLWorkOrder',
 	'Job Card': 'ql.ql.job_card.QLJobCard',
 	'Stock Entry': 'ql.ql.stock_entry.QLStockEntry',
