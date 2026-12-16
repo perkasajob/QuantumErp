@@ -3,11 +3,15 @@ from erpnext.manufacturing.doctype.bom.bom import BOM
 from frappe.utils import flt
 
 
+def _operation_hour_rate(row):
+    return flt(flt(row.basic_cost) + flt(row.wage) * flt(row.worker), 0)
+
+
 def set_operation_hour_rates(doc, method=None):
     rates_changed = False
 
-    for row in doc.get("operations") or []:        
-        hour_rate = flt(flt(row.basic_cost) + flt(row.wage) * flt(row.worker), 0)
+    for row in doc.get("operations") or []:
+        hour_rate = _operation_hour_rate(row)
 
         if row.hour_rate != hour_rate:
             row.hour_rate = hour_rate
@@ -46,3 +50,16 @@ class QLBOM(BOM):
         for source, target in zip(rows, self.operations):
             for field in fields:
                 target.set(field, source.get(field))
+
+
+        # Match the v12 BOM form calculation, including zero rates and times.
+        self.operating_cost = self.base_operating_cost = 0
+        conversion = flt(self.conversion_rate)
+        for row in self.operations:
+            if {"basic_cost", "wage", "worker"}.issubset(fields):
+                row.hour_rate = _operation_hour_rate(row)
+            row.base_hour_rate = flt(row.hour_rate) * conversion
+            row.operating_cost = flt(flt(row.hour_rate) * flt(row.time_in_mins) / 60.0, 2)
+            row.base_operating_cost = flt(row.operating_cost * conversion, 2)
+            self.operating_cost += row.operating_cost
+            self.base_operating_cost += row.base_operating_cost
