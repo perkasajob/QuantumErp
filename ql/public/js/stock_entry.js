@@ -30,99 +30,66 @@ frappe.ui.form.on('Stock Entry', {
 			return;
 		}
 
-		const doc = frm.doc;
-		const items = doc.items || [];
-		const names = new Set();
-		items.forEach(function (item) {
-			if (item.s_warehouse) names.add(item.s_warehouse);
-			if (item.t_warehouse) names.add(item.t_warehouse);
-		});
+		const palletPrefix = /^[A-Z]\.\d{2}[A-Z]\.\d{2}\.\d{2}/;
+		const sources = new Map();
+		const targets = new Map();
 
-		function fill_table(pallets) {
-			if (frm.doc !== doc || Number(doc.docstatus) !== 0) return;
-			const pairs = new Map();
-			for (const item of items) {
-				const source = pallets.has(item.s_warehouse) ? item.s_warehouse : '';
-				const target = pallets.has(item.t_warehouse) ? item.t_warehouse : '';
-				if (!source && !target) continue;
+		// Use the full Warehouse link as the key, including any company suffix.
+		for (const item of frm.doc.items || []) {
+			if (palletPrefix.test(item.s_warehouse)) sources.set(item.s_warehouse, 0);
+			if (palletPrefix.test(item.t_warehouse)) targets.set(item.t_warehouse, 0);
+		}
 
-				const key = JSON.stringify([source, target]);
-				if (!pairs.has(key)) {
-					pairs.set(key, {s_pallet: source, t_pallet: target, freed: 0, added: 0});
-				}
+		// Preserve each side independently and combine older per-transfer rows.
+		let dropsAmounts = false;
+		for (const row of frm.doc.pallet || []) {
+			if (sources.has(row.s_pallet)) {
+				sources.set(row.s_pallet, sources.get(row.s_pallet) + parseInt(row.occupancy_out || '0', 10));
+			} else if (row.occupancy_out && row.occupancy_out !== '0') {
+				dropsAmounts = true;
 			}
-
-			// Preserve amounts by pair, including older drafts with one row per item.
-			for (const old of doc.pallet || []) {
-				const pair = pairs.get(JSON.stringify([old.s_pallet || '', old.t_pallet || '']));
-				if (!pair) continue;
-				if (pair.s_pallet) pair.freed += parseInt(old.occupancy_out || '0', 10);
-				if (pair.t_pallet) pair.added += parseInt(old.occupancy_in || '0', 10);
-				if (pair.freed > 100 || pair.added > 100) {
-					frappe.msgprint(__('Combined occupancy exceeds 100%. Review the duplicate pallet rows.'));
-					return;
-				}
+			if (targets.has(row.t_pallet)) {
+				targets.set(row.t_pallet, targets.get(row.t_pallet) + parseInt(row.occupancy_in || '0', 10));
+			} else if (row.occupancy_in && row.occupancy_in !== '0') {
+				dropsAmounts = true;
 			}
+		}
 
+		const outgoing = Array.from(sources);
+		const incoming = Array.from(targets);
+		for (const [name, amount] of outgoing.concat(incoming)) {
+			if (![0, 25, 50, 75, 100].includes(amount)) {
+				frappe.msgprint(__('Review the combined percentage for {0} before rebuilding.', [name]));
+				return;
+			}
+		}
+
+		if (dropsAmounts) {
+			frappe.confirm(__('Remove percentages for pallets no longer in Items?'), rebuild);
+		} else {
+			rebuild();
+		}
+
+		function rebuild() {
+			// The two columns are independent lists. A row does not identify a transfer.
+			const count = Math.max(outgoing.length, incoming.length);
 			frm.clear_table('pallet');
-			for (const pair of pairs.values()) {
+			for (let i = 0; i < count; i++) {
+				const [source, freed] = outgoing[i] || ['', 0];
+				const [target, added] = incoming[i] || ['', 0];
 				const row = frm.add_child('pallet');
-				row.s_pallet = pair.s_pallet;
-				row.t_pallet = pair.t_pallet;
-				row.occupancy_out = pair.freed ? pair.freed + '%' : '0';
-				row.occupancy_in = pair.added ? pair.added + '%' : '0';
+				row.s_pallet = source;
+				row.occupancy_out = freed ? freed + '%' : '0';
+				row.t_pallet = target;
+				row.occupancy_in = added ? added + '%' : '0';
 			}
 			frm.refresh_field('pallet');
 			frm.dirty();
-			if (pairs.size) {
-				frappe.show_alert({
-					message: __('Pallet rows loaded: {0}', [pairs.size]),
-					indicator: 'green'
-				});
-			} else {
-				frappe.msgprint(names.size
-					? __('No accessible PALLET warehouses found. Check the warehouse types and your Warehouse permissions.')
-					: __('Select a source or target warehouse in Items first.'));
-			}
+			frappe.show_alert({
+				message: __('Source pallets: {0}, target pallets: {1}', [sources.size, targets.size]),
+				indicator: count ? 'green' : 'orange'
+			});
 		}
-
-		if (!names.size) {
-			fill_table(new Set());
-			return;
-		}
-
-		return frappe.call({
-			method: 'frappe.client.get_list',
-			freeze: true,
-			args: {
-				doctype: 'Warehouse',
-				fields: ['name'],
-				filters: {
-					name: ['in', Array.from(names)],
-					warehouse_type: 'PALLET'
-				},
-				limit_page_length: names.size
-			},
-			callback: function (r) {
-				if (r.exc) return;
-				if (!Array.isArray(r.message)) {
-					frappe.msgprint(__('Warehouse lookup failed. Please try again.'));
-					return;
-				}
-				if (frm.doc !== doc || Number(doc.docstatus) !== 0) return;
-				if (!r.message.length && (doc.pallet || []).some(row =>
-					(row.occupancy_in && row.occupancy_in !== '0') ||
-					(row.occupancy_out && row.occupancy_out !== '0')
-				)) {
-					frappe.confirm(
-						__('No accessible PALLET warehouses found. Clear existing pallet percentages?'),
-						() => fill_table(new Set())
-					);
-					return;
-				}
-				fill_table(new Set(r.message.map(w => w.name)));
-			}
-		});
 	},
 	setup: function (frm) {
 		const grid = frm.fields_dict.items.grid;		
