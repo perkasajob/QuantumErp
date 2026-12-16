@@ -8,8 +8,8 @@
  "idx": 0,
  "is_standard": "Yes",
  "letter_head": "Quantum Labs LH",
- "modified": "2021-10-22 11:43:21.604246",
- "modified_by": "Administrator",
+ "modified": "2024-01-15 14:54:08.431264",
+ "modified_by": "brama_puji@yahoo.com",
  "module": "QL",
  "name": "Stock Ledger QL",
  "owner": "Administrator",
@@ -32,6 +32,9 @@
   },
   {
    "role": "Stock Manager"
+  },
+  {
+   "role": "QA"
   }
  ]
 }

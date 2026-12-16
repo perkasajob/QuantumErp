@@ -36,7 +36,7 @@ frappe.query_reports["Stock Ledger QL"] = {
 				const isManufacturingRole = frappe.user.has_role("Manufacturing User") || frappe.user.has_role("Manufacturing Manager")
 				if(isManufacturingRole){
 					return {
-						filters: { 'company': company, 'warehouse_type': ["in",["Production","Production Output", "Production Reserve"]]}
+						filters: { 'company': company, 'warehouse_type': ["in",["Production","Production Output", "Production Reserve", "GUDANG ALKOHOL", "ROOM TEMPERATURE STORAGE I", "AIR CONDITIONED WAREHOUSE II", "ROOM TEMPERATURE STORAGE II DEPAN", "FREZER", "KULKAS", "KORIDOR BELAKANG", "KORIDOR DEPAN", "AIR CONT. WAREHOUSE FOR EXCIPIENTS AND ACTIVE RAW MATERIAL", "PACKAGING MATERIAL STORAGE", "AIR CONDITIONED WAREHOUSE", "CLEAN SIMPLISIA STORAGE", "RAK", "RUANG", "PALLET", "LEVEL", "FINISH PRODUCT AND PACKAGING MATERIAL STORAGE"]]}
 					}
 				}
 				return {
