@@ -3,6 +3,7 @@
 # License: GNU General Public License v3. See license.txt
 
 from __future__ import unicode_literals
+import re
 import frappe, erpnext
 import frappe.defaults
 from frappe import _
@@ -39,6 +40,7 @@ form_grid_templates = {
 	"items": "templates/form_grid/stock_entry_grid.html"
 }
 
+PALLET_PREFIX = re.compile(r"^[A-Z]\.\d{2}[A-Z]\.\d{2}\.\d{2}", re.ASCII)
 PERCENTAGES = {"0": 0, "25%": 25, "50%": 50, "75%": 75, "100%": 100}
 
 
@@ -153,7 +155,7 @@ class QLStockEntry(StockController):
 			return
 
 		# Shared with validate(): returns {warehouse: (added, freed)}.
-		changes = self.get_pallet_changes()
+		changes = self.get_posted_pallet_changes() if reverse else self.get_pallet_changes()
 		occupancy_changed = False
 
 		for name in sorted(changes):
@@ -163,7 +165,7 @@ class QLStockEntry(StockController):
 
 			result = frappe.db.sql(
 				"""
-				SELECT warehouse_type, occupancy
+				SELECT occupancy
 				FROM `tabWarehouse`
 				WHERE name = %s
 				FOR UPDATE
@@ -172,8 +174,8 @@ class QLStockEntry(StockController):
 				as_dict=True,
 			)
 
-			if not result or result[0].warehouse_type != "PALLET":
-				frappe.throw(_("Warehouse {0} must be of type PALLET.").format(name))
+			if not result:
+				frappe.throw(_("Warehouse {0} does not exist.").format(name))
 
 			current = read_percentage(
 				result[0].occupancy, _("Warehouse Occupancy"), name
@@ -203,39 +205,58 @@ class QLStockEntry(StockController):
 				update_modified=False,
 			)
 
-	def get_pallet_changes(self):
-		sources = {item.s_warehouse for item in self.items if item.s_warehouse}
-		targets = {item.t_warehouse for item in self.items if item.t_warehouse}
-		used_warehouses = sources | targets
+	def get_pallet_changes(self, posted=False):
+		rows = self.get("pallet") or []
+		if not rows:
+			return {}
+
+		# Match each direction independently. Older posted rows may repeat a pallet.
+		sources = {item.s_warehouse for item in self.items if PALLET_PREFIX.match(item.s_warehouse or "")}
+		targets = {item.t_warehouse for item in self.items if PALLET_PREFIX.match(item.t_warehouse or "")}
 		changes = {}
+		for idx, row in enumerate(rows, 1):
+			source, target = row.s_pallet, row.t_pallet
+			if not posted:
+				if (source and source not in sources) or (target and target not in targets):
+					frappe.throw(_("Pallet row {0} has a duplicate or unmatched warehouse. Click Get Pallets again.").format(idx))
+				sources.discard(source)
+				targets.discard(target)
 
-		for row in self.get("pallet") or []:
-			name = row.pallet
+			freed = read_percentage(row.occupancy_out, _("Space Freed"), source)
+			added = read_percentage(row.occupancy_in, _("Space Added"), target)
+			if (freed and not source) or (added and not target):
+				frappe.throw(_("Row {0}: enter space only on a side with a pallet.").format(idx))
 
-			if not name or name not in used_warehouses:
-				frappe.throw(
-					_("Pallet row {0}: warehouse is not used in Items.").format(row.idx)
-				)
+			if source:
+				changes.setdefault(source, [0, 0])[1] += freed
+			if target:
+				changes.setdefault(target, [0, 0])[0] += added
 
-			if name in changes:
-				frappe.throw(_("Pallet {0} appears more than once.").format(name))
+		if not posted and (sources or targets):
+			frappe.throw(_("Some pallet warehouses are missing. Click Get Pallets again."))
+		return changes
 
-			added = read_percentage(row.occupancy, _("Space Added"), name)
-			freed = read_percentage(row.get("occupancy_out"), _("Space Freed"), name)
+	def get_posted_pallet_changes(self):
+		# Older entries used one row per warehouse. Frappe retains the old
+		# columns after a DocType sync, but omits them from the new metadata.
+		rows = self.get("pallet") or []
+		if any(row.s_pallet or row.t_pallet for row in rows):
+			return self.get_pallet_changes(posted=True)
 
-			if added and name not in targets:
-				frappe.throw(
-					_("Pallet {0} must be a target to add occupancy.").format(name)
-				)
+		columns = frappe.db.get_table_columns("Pallet")
+		if {"pallet", "occupancy"}.issubset(columns):
+			legacy = frappe.db.sql("""
+				SELECT pallet, occupancy, occupancy_out FROM `tabPallet`
+				WHERE parent = %s AND parenttype = 'Stock Entry'
+					AND parentfield = 'pallet' AND IFNULL(pallet, '') != ''
+			""", (self.name,), as_dict=True)
+			if legacy and len(legacy) == len(rows):
+				return {r.pallet: (
+					read_percentage(r.occupancy, _("Space Added"), r.pallet),
+					read_percentage(r.occupancy_out, _("Space Freed"), r.pallet)
+				) for r in legacy}
 
-			if freed and name not in sources:
-				frappe.throw(
-					_("Pallet {0} must be a source to free occupancy.").format(name)
-				)
-
-			changes[name] = (added, freed)
-
-		return changes						
+		frappe.throw(_("Cannot reverse occupancy for {0}. Check the original pallet rows.").format(self.name))
 
 	def set_job_card_data(self):
 		if self.job_card and not self.work_order:

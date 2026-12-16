@@ -25,64 +25,72 @@ frappe.ui.form.on('Stock Entry', {
 		});
 	},
 	get_pallets: function (frm) {
-		
-        if (frm.doc.docstatus !== 0) return;
+		if (Number(frm.doc.docstatus) !== 0) {
+			frappe.msgprint(__('Get Pallets is available on draft Stock Entries.'));
+			return;
+		}
 
-        const sources = new Set();
-        const targets = new Set();
+		const palletPrefix = /^[A-Z]\.\d{2}[A-Z]\.\d{2}\.\d{2}/;
+		const sources = new Map();
+		const targets = new Map();
 
-        (frm.doc.items || []).forEach(function (item) {
-            if (item.s_warehouse) sources.add(item.s_warehouse);
-            if (item.t_warehouse) targets.add(item.t_warehouse);
-        });
+		// Use the full Warehouse link as the key, including any company suffix.
+		for (const item of frm.doc.items || []) {
+			if (palletPrefix.test(item.s_warehouse)) sources.set(item.s_warehouse, 0);
+			if (palletPrefix.test(item.t_warehouse)) targets.set(item.t_warehouse, 0);
+		}
 
-        const names = Array.from(new Set([...sources, ...targets]));
+		// Preserve each side independently and combine older per-transfer rows.
+		let dropsAmounts = false;
+		for (const row of frm.doc.pallet || []) {
+			if (sources.has(row.s_pallet)) {
+				sources.set(row.s_pallet, sources.get(row.s_pallet) + parseInt(row.occupancy_out || '0', 10));
+			} else if (row.occupancy_out && row.occupancy_out !== '0') {
+				dropsAmounts = true;
+			}
+			if (targets.has(row.t_pallet)) {
+				targets.set(row.t_pallet, targets.get(row.t_pallet) + parseInt(row.occupancy_in || '0', 10));
+			} else if (row.occupancy_in && row.occupancy_in !== '0') {
+				dropsAmounts = true;
+			}
+		}
 
-        function fill_table(pallet_names) {
-            const previous = new Map(
-                (frm.doc.pallet || []).map(row => [row.pallet, row])
-            );
+		const outgoing = Array.from(sources);
+		const incoming = Array.from(targets);
+		for (const [name, amount] of outgoing.concat(incoming)) {
+			if (![0, 25, 50, 75, 100].includes(amount)) {
+				frappe.msgprint(__('Review the combined percentage for {0} before rebuilding.', [name]));
+				return;
+			}
+		}
 
-            frm.clear_table('pallet');
+		if (dropsAmounts) {
+			frappe.confirm(__('Remove percentages for pallets no longer in Items?'), rebuild);
+		} else {
+			rebuild();
+		}
 
-            names.filter(name => pallet_names.has(name)).forEach(function (name) {
-                const old = previous.get(name) || {};
-                const row = frm.add_child('pallet');
-
-                row.pallet = name;
-                row.occupancy = targets.has(name) ? (old.occupancy || '0') : '0';
-                row.occupancy_out = sources.has(name) ? (old.occupancy_out || '0') : '0';
-            });
-			console.log("get pallets")
-			console.log(names)
-
-            frm.refresh_field('pallet');
-            frm.dirty();
-        }
-
-        if (!names.length) {
-            fill_table(new Set());
-            return;
-        }
-
-        return frappe.call({
-            method: 'frappe.client.get_list',
-            args: {
-                doctype: 'Warehouse',
-                fields: ['name'],
-                filters: {
-                    name: ['in', names],
-                    warehouse_type: 'Pallet'
-                },
-                limit_page_length: names.length
-            },
-            callback: function (r) {
-                if (!r.exc) {
-                    fill_table(new Set((r.message || []).map(row => row.name)));
-                }
-            }
-        });
-    },
+		function rebuild() {
+			// The two columns are independent lists. A row does not identify a transfer.
+			const count = Math.max(outgoing.length, incoming.length);
+			frm.clear_table('pallet');
+			for (let i = 0; i < count; i++) {
+				const [source, freed] = outgoing[i] || ['', 0];
+				const [target, added] = incoming[i] || ['', 0];
+				const row = frm.add_child('pallet');
+				row.s_pallet = source;
+				row.occupancy_out = freed ? freed + '%' : '0';
+				row.t_pallet = target;
+				row.occupancy_in = added ? added + '%' : '0';
+			}
+			frm.refresh_field('pallet');
+			frm.dirty();
+			frappe.show_alert({
+				message: __('Source pallets: {0}, target pallets: {1}', [sources.size, targets.size]),
+				indicator: count ? 'green' : 'orange'
+			});
+		}
+	},
 	setup: function (frm) {
 		const grid = frm.fields_dict.items.grid;		
 	
