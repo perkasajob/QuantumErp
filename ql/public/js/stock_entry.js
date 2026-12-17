@@ -79,9 +79,9 @@ frappe.ui.form.on('Stock Entry', {
 				const [target, added] = incoming[i] || ['', 0];
 				const row = frm.add_child('pallet');
 				row.s_pallet = source;
-				row.occupancy_out = freed ? freed + '%' : '0';
+				row.occupancy_out = source ? (freed ? freed + '%' : '0') : '';
 				row.t_pallet = target;
-				row.occupancy_in = added ? added + '%' : '0';
+				row.occupancy_in = target ? (added ? added + '%' : '0') : '';
 			}
 			frm.refresh_field('pallet');
 			frm.dirty();
@@ -545,8 +545,8 @@ function setup_pallet_occupancy(frm) {
 		if (!row || Number(frm.doc.docstatus) !== 0) return;
 		for (const [link, field] of pairs) {
 			const enabled = !!row[link];
-			if (!enabled && row[field] !== '0') {
-				frappe.model.set_value(row.doctype, row.name, field, '0');
+			if (!enabled && row[field] != null && row[field] !== '') {
+				frappe.model.set_value(row.doctype, row.name, field, '');
 			}
 			if (!view) continue;
 

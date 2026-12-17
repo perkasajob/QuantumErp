@@ -110,6 +110,9 @@ doc_events = {
 	"Material Request": {
 		"validate": "ql.ql.buying.update_completed_with_draft_qty"
 	},
+	"Workstation": {
+		"on_update": "ql.ql.workstation.update_routing_basic_cost",
+	},
 	"Purchase Receipt": {
 		"on_submit":"ql.ql.stock.purchase_receipt_on_submit",
 		"validate":"ql.ql.validation.purchase_receipt_validate",
