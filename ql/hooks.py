@@ -104,6 +104,7 @@ permission_query_conditions = {
 #	}
 # }
 doc_events = {
+	"Job Card": {"validate": "ql.ql.job_card.round_time_logs"},
 	# "*": {
 	# 	"before_save": "ql.overrides.before_save"
 	# },

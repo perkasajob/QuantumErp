@@ -3,6 +3,10 @@
 
 frappe.ui.form.on('Job Card', {
 	refresh(frm) {
+		frm.set_df_property("total_time_in_mins", "precision", "0");
+		const grid = frm.fields_dict.time_logs.grid;
+		grid.get_docfield("time_in_mins").precision = "0";
+		grid.refresh();
 		frm.add_custom_button(__('convert'), function(){
 			uom_convert(frm);
 		});		
@@ -34,3 +38,21 @@ function uom_convert(frm){
 	);
 
 }
+
+function ql_update_job_minutes(frm) {
+	let total = 0;
+	(frm.doc.time_logs || []).forEach(row => {
+		const ms = row.from_time && row.to_time
+			? moment(row.to_time).diff(moment(row.from_time)) : 0;
+		row.time_in_mins = ms > 0 ? Math.ceil(ms / 60000) : 0;
+		total += row.time_in_mins;
+	});
+	frm.refresh_field("time_logs");
+	return frm.set_value("total_time_in_mins", total);
+}
+
+frappe.ui.form.on("Job Card Time Log", {
+	from_time: ql_update_job_minutes,
+	to_time: ql_update_job_minutes,
+	time_logs_remove: ql_update_job_minutes
+});

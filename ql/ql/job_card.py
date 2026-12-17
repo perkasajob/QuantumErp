@@ -2,11 +2,27 @@
 # Copyright (c) 2020, Perkasa JoB and Contributors
 # License: QL. See license.txt
 
+from math import ceil
+
 import frappe
 from frappe.model.document import Document
 from frappe import _
 from frappe.utils import cint, flt, time_diff_in_hours, get_datetime, time_diff, get_link_to_form
 from erpnext.manufacturing.doctype.job_card.job_card import JobCard
+
+
+def round_time_logs(doc, method=None):
+	# Run after ERPNext validates timestamps and before worker totals are calculated.
+	total = 0
+	for row in doc.get("time_logs") or []:
+		if row.from_time and row.to_time:
+			elapsed = get_datetime(row.to_time) - get_datetime(row.from_time)
+			row.time_in_mins = ceil(elapsed.total_seconds() / 60)
+		else:
+			row.time_in_mins = 0
+		total += row.time_in_mins
+	doc.total_time_in_mins = total
+
 
 class QLJobCard(JobCard):
 	def before_save(self):
