@@ -134,8 +134,8 @@ frappe.ui.form.on('Stock Entry', {
 					fieldname: 'min_free_space',
 					fieldtype: 'Select',
 					label: __('Minimum Free Space'),
-					options: ['0%', '25%', '50%', '75%', '100%'].join('\n'),
-					default: frm._pallet_min_free_space || '0%',
+					options: ['25%', '50%', '75%', '100%'].join('\n'),
+					default: frm._pallet_min_free_space || '25%',
 					reqd: 1
 				}
 			],
