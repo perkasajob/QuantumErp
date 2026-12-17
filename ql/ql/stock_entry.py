@@ -1979,14 +1979,15 @@ def pallet_warehouse_query(doctype, txt, searchfield, start, page_len, filters):
 
     warehouse_filters = [
         ["Warehouse", "company", "=", company],
-        ["Warehouse", "warehouse_type", "=", "PALLET"],
         ["Warehouse", "is_group", "=", 0],
         ["Warehouse", "disabled", "=", 0],
         ["Warehouse", "name", "like", "{}%".format(txt or "")],
     ]
 
-    # Blank occupancy means the entire pallet is free.
+    # Only pallets need enough free space. Untyped warehouses also qualify.
     or_filters = [
+        ["Warehouse", "warehouse_type", "!=", "PALLET"],
+        ["Warehouse", "warehouse_type", "is", "not set"],
         ["Warehouse", "occupancy", "in", allowed_values],
         ["Warehouse", "occupancy", "is", "not set"],
     ]
@@ -1995,7 +1996,7 @@ def pallet_warehouse_query(doctype, txt, searchfield, start, page_len, filters):
         "Warehouse",
         filters=warehouse_filters,
         or_filters=or_filters,
-        fields=["name", "occupancy"],
+        fields=["name", "warehouse_type", "occupancy"],
         order_by="name asc",
         limit_start=max(0, frappe.utils.cint(start)),
         limit_page_length=min(100, max(1, frappe.utils.cint(page_len))),
@@ -2003,6 +2004,10 @@ def pallet_warehouse_query(doctype, txt, searchfield, start, page_len, filters):
 
     results = []
     for row in warehouses:
+        if (row.warehouse_type or "").upper() != "PALLET":
+            results.append((row.name, row.warehouse_type or ""))
+            continue
+
         used = PERCENTAGES[row.occupancy or "0"]
         results.append((row.name, _("Free {0}%").format(100 - used)))
     return results
