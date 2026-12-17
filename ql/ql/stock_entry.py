@@ -217,6 +217,10 @@ class QLStockEntry(StockController):
 		for idx, row in enumerate(rows, 1):
 			source, target = row.s_pallet, row.t_pallet
 			if not posted:
+				if not source:
+					row.occupancy_out = "0"
+				if not target:
+					row.occupancy_in = "0"
 				if (source and source not in sources) or (target and target not in targets):
 					frappe.throw(_("Pallet row {0} has a duplicate or unmatched warehouse. Click Get Pallets again.").format(idx))
 				sources.discard(source)
