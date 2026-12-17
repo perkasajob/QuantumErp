@@ -100,10 +100,10 @@ frappe.ui.form.on('Stock Entry', {
 			const previous_query = field.get_query;
 	
 			field.get_query = function (doc, cdt, cdn) {
-				const maximum = frm._pallet_occupancy_filter;
+				const minimumFree = frm._pallet_min_free_space;
 	
 				// Use the original Warehouse search until the user applies a filter.
-				if (maximum == null) {
+				if (minimumFree == null) {
 					if (typeof previous_query === 'function') {
 						return previous_query.call(this, doc, cdt, cdn);
 					}
@@ -114,7 +114,7 @@ frappe.ui.form.on('Stock Entry', {
 					query: 'ql.ql.stock_entry.pallet_warehouse_query',
 					filters: {
 						company: doc.company,
-						occupancy: maximum
+						min_free_space: minimumFree
 					}
 				};
 			};
@@ -131,28 +131,28 @@ frappe.ui.form.on('Stock Entry', {
 			title: __('Filter Pallet Warehouses'),
 			fields: [
 				{
-					fieldname: 'occupancy',
+					fieldname: 'min_free_space',
 					fieldtype: 'Select',
-					label: __('Maximum Occupancy'),
-					options: ['0', '25%', '50%', '75%', '100%'].join('\n'),
-					default: frm._pallet_occupancy_filter || '0',
+					label: __('Minimum Free Space'),
+					options: ['0%', '25%', '50%', '75%', '100%'].join('\n'),
+					default: frm._pallet_min_free_space || '0%',
 					reqd: 1
 				}
 			],
 			primary_action_label: __('Apply Filter'),
 			primary_action: function (values) {
-				const maximum = values.occupancy;
+				const minimumFree = values.min_free_space;
 				const grid = frm.fields_dict.items.grid;
 				const fieldnames = ['s_warehouse', 't_warehouse'];
 			
-				frm._pallet_occupancy_filter = maximum;
+				frm._pallet_min_free_space = minimumFree;
 			
 				function warehouse_query() {
 					return {
 						query: 'ql.ql.stock_entry.pallet_warehouse_query',
 						filters: {
 							company: frm.doc.company,
-							occupancy: frm._pallet_occupancy_filter
+							min_free_space: frm._pallet_min_free_space
 						}
 					};
 				}
@@ -180,7 +180,7 @@ frappe.ui.form.on('Stock Entry', {
 			
 				dialog.hide();
 				frappe.show_alert({
-					message: __('Maximum pallet occupancy set to {0}.', [maximum]),
+					message: __('Minimum free pallet space set to {0}.', [minimumFree]),
 					indicator: 'green'
 				});
 			}

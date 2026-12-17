@@ -1960,7 +1960,9 @@ def pallet_warehouse_query(doctype, txt, searchfield, start, page_len, filters):
         filters = frappe.parse_json(filters)
 
     filters = filters or {}
-    selected = filters.get("occupancy")
+    selected = filters.get("min_free_space", filters.get("occupancy"))
+    if selected == "0%":
+        selected = "0"
     company = filters.get("company")
 
     if doctype != "Warehouse" or not company:
@@ -1969,10 +1971,10 @@ def pallet_warehouse_query(doctype, txt, searchfield, start, page_len, filters):
     if selected not in PERCENTAGES:
         return []
 
-    max_occupancy = PERCENTAGES[selected]
+    minimum_free = PERCENTAGES[selected]
     allowed_values = [
         label for label, percent in PERCENTAGES.items()
-        if percent <= 100-max_occupancy
+        if 100 - percent >= minimum_free
     ]
 
     warehouse_filters = [
@@ -1983,7 +1985,7 @@ def pallet_warehouse_query(doctype, txt, searchfield, start, page_len, filters):
         ["Warehouse", "name", "like", "{}%".format(txt or "")],
     ]
 
-    # Include pallets within the selected limit and pallets with blank occupancy.
+    # Blank occupancy means the entire pallet is free.
     or_filters = [
         ["Warehouse", "occupancy", "in", allowed_values],
         ["Warehouse", "occupancy", "is", "not set"],
@@ -1999,7 +2001,8 @@ def pallet_warehouse_query(doctype, txt, searchfield, start, page_len, filters):
         limit_page_length=min(100, max(1, frappe.utils.cint(page_len))),
     )
 
-    return [
-        (row.name, _("Occupancy {0}").format(row.occupancy or "0"))
-        for row in warehouses
-    ]
+    results = []
+    for row in warehouses:
+        used = PERCENTAGES[row.occupancy or "0"]
+        results.append((row.name, _("Free {0}% | Occupied {1}%").format(100 - used, used)))
+    return results
