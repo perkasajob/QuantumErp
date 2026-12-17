@@ -2004,5 +2004,5 @@ def pallet_warehouse_query(doctype, txt, searchfield, start, page_len, filters):
     results = []
     for row in warehouses:
         used = PERCENTAGES[row.occupancy or "0"]
-        results.append((row.name, _("Free {0}% | Occupied {1}%").format(100 - used, used)))
+        results.append((row.name, _("Free {0}%").format(100 - used)))
     return results
