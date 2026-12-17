@@ -92,6 +92,7 @@ frappe.ui.form.on('Stock Entry', {
 		}
 	},
 	setup: function (frm) {
+		setup_pallet_occupancy(frm);
 		const grid = frm.fields_dict.items.grid;		
 	
 		['s_warehouse', 't_warehouse'].forEach(function (fieldname) {
@@ -533,4 +534,45 @@ function genNum(number, length)
         str = '0' + str;
     }
     return str;
+}
+
+function setup_pallet_occupancy(frm) {
+	if (!frm.fields_dict.pallet) return;
+	const grid = frm.fields_dict.pallet.grid;
+	const pairs = [['s_pallet', 'occupancy_out'], ['t_pallet', 'occupancy_in']];
+
+	function sync(row, view) {
+		if (!row || Number(frm.doc.docstatus) !== 0) return;
+		for (const [link, field] of pairs) {
+			const enabled = !!row[link];
+			if (!enabled && row[field] !== '0') {
+				frappe.model.set_value(row.doctype, row.name, field, '0');
+			}
+			if (!view) continue;
+
+			// v12 creates inline controls lazily. Keep column metadata local to this row.
+			const column = view.columns && view.columns[field];
+			if (column && column.df) {
+				column.df = Object.assign({}, column.df, {read_only: enabled ? 0 : 1});
+				if (column.field) column.field.df = column.df;
+			}
+			view.toggle_editable(field, enabled);
+		}
+	}
+
+	$(frm.wrapper).on('grid-row-render.qlPallet', function (event, view) {
+		if (view.grid === grid) sync(view.doc, view);
+	});
+
+	function update(parent, cdt, cdn) {
+		if (parent !== frm || locals[cdt][cdn].parentfield !== 'pallet') return;
+		sync(locals[cdt][cdn], grid.grid_rows_by_docname[cdn]);
+	}
+
+	frappe.ui.form.on(grid.df.options, {
+		s_pallet: update,
+		t_pallet: update,
+		pallet_add: update,
+		form_render: update
+	});
 }
