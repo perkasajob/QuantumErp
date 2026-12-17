@@ -132,3 +132,30 @@ class QLJobCard(JobCard):
 			# 	doc.db_set('material_transferred_for_manufacturing', qty)
 
 		self.set_status(update_status)
+
+
+@frappe.whitelist()
+def get_workstations(doctype, txt, searchfield, start, page_len, filters):
+	work_order = (filters or {}).get("work_order")
+	if not isinstance(work_order, str) or not work_order:
+		frappe.msgprint(_("Please select a Work Order first."))
+		return []
+
+	frappe.get_doc("Work Order", work_order).check_permission("read")
+	args = {
+		"parent": work_order,
+		"parenttype": "Work Order",
+		"workstation": ("!=", ""),
+	}
+	if txt:
+		args["workstation"] = ("like", "%{0}%".format(txt))
+
+	return frappe.get_all(
+		"Work Order Operation",
+		filters=args,
+		fields=["distinct workstation as workstation"],
+		order_by="workstation asc",
+		limit_start=start,
+		limit_page_length=page_len,
+		as_list=1,
+	)

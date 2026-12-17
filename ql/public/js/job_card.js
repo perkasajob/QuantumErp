@@ -2,6 +2,15 @@
 // License: QL. See license.txt
 
 frappe.ui.form.on('Job Card', {
+	setup(frm) {
+		frm.set_query('workstation', function() {
+			return {
+				query: 'ql.ql.job_card.get_workstations',
+				filters: {work_order: frm.doc.work_order || ''}
+			};
+		});
+	},
+
 	refresh(frm) {
 		frm.set_df_property("total_time_in_mins", "precision", "0");
 		const grid = frm.fields_dict.time_logs.grid;
