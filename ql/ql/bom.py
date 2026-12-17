@@ -3,6 +3,11 @@ from erpnext.manufacturing.doctype.bom.bom import BOM
 from frappe.utils import flt
 
 
+def set_worker_standard_time(doc, method=None):
+    for row in doc.get("operations") or []:
+        row.worker_standard_time = flt(row.get("worker")) * flt(row.get("time_in_mins"))
+
+
 def _operation_hour_rate(row):
     return flt(flt(row.basic_cost) + flt(row.wage) * flt(row.worker), 0)
 
@@ -51,6 +56,7 @@ class QLBOM(BOM):
             for field in fields:
                 target.set(field, source.get(field))
 
+        set_worker_standard_time(self)
 
         # Match the v12 BOM form calculation, including zero rates and times.
         self.operating_cost = self.base_operating_cost = 0
