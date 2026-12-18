@@ -24,106 +24,17 @@ frappe.ui.form.on('Stock Entry', {
 			frappe.set_route('Form', newdoc.doctype, newdoc.name);
 		});
 	},
-	setup: function (frm) {
-		const grid = frm.fields_dict.items.grid;		
-	
-		['s_warehouse', 't_warehouse'].forEach(function (fieldname) {
-			const field = grid.get_field(fieldname);
-			const previous_query = field.get_query;
-	
-			field.get_query = function (doc, cdt, cdn) {
-				const minimumFree = frm._pallet_min_free_space;
-	
-				// Use the original Warehouse search until the user applies a filter.
-				if (minimumFree == null) {
-					if (typeof previous_query === 'function') {
-						return previous_query.call(this, doc, cdt, cdn);
-					}
-					return previous_query;
-				}
-	
-				return {
-					query: 'ql.ql.stock_entry.pallet_warehouse_query',
-					filters: {
-						company: doc.company,
-						min_free_space: minimumFree
-					}
-				};
-			};
-		});
+	occupancy_filter(frm) {
+		bind_stock_entry_warehouse_filters(frm);
 	},
-	
-	set_pallet_occupancy_filter: function (frm) {
-		if (!frm.doc.company) {
-			frappe.msgprint(__('Select a company first.'));
-			return;
-		}
-	
-		const dialog = new frappe.ui.Dialog({
-			title: __('Filter Pallet Warehouses'),
-			fields: [
-				{
-					fieldname: 'min_free_space',
-					fieldtype: 'Select',
-					label: __('Minimum Free Space'),
-					options: ['25%', '50%', '75%', '100%'].join('\n'),
-					default: frm._pallet_min_free_space || '25%',
-					reqd: 1
-				}
-			],
-			primary_action_label: __('Apply Filter'),
-			primary_action: function (values) {
-				const minimumFree = values.min_free_space;
-				const grid = frm.fields_dict.items.grid;
-				const fieldnames = ['s_warehouse', 't_warehouse'];
-			
-				frm._pallet_min_free_space = minimumFree;
-			
-				function warehouse_query() {
-					return {
-						query: 'ql.ql.stock_entry.pallet_warehouse_query',
-						filters: {
-							company: frm.doc.company,
-							min_free_space: frm._pallet_min_free_space
-						}
-					};
-				}
-			
-				fieldnames.forEach(function (fieldname) {
-					// Used when Frappe creates a new Warehouse editor.
-					frm.set_query(fieldname, 'items', warehouse_query);
-			
-					// Update editors already created before the user clicked Apply.
-					(grid.grid_rows || []).forEach(function (row) {
-						const column = row.columns && row.columns[fieldname];
-						const inline = (row.on_grid_fields_dict || {})[fieldname]
-							|| (column && column.field);
-						const expanded = row.grid_form
-							&& row.grid_form.fields_dict
-							&& row.grid_form.fields_dict[fieldname];
-			
-						[inline, expanded].forEach(function (control) {
-							if (control) {
-								control.get_query = warehouse_query;
-							}
-						});
-					});
-				});
-			
-				dialog.hide();
-				frappe.show_alert({
-					message: __('Minimum free pallet space set to {0}.', [minimumFree]),
-					indicator: 'green'
-				});
-			}
-		});
-	
-		dialog.show();
+	item_code_filter(frm) {
+		bind_stock_entry_warehouse_filters(frm);
 	},
-
 	refresh(frm) {
-		// Keep historical child records available to the server for reversals.
-		['get_pallets', 'pallet', 'pallet_occupancy_applied'].forEach(function (field) {
+		bind_stock_entry_warehouse_filters(frm);
+		// ERPNext can set the source query asynchronously after loading Stock Settings.
+		frappe.after_ajax(() => bind_stock_entry_warehouse_filters(frm));
+		['set_pallet_occupancy_filter', 'get_pallets', 'pallet', 'pallet_occupancy_applied'].forEach(function (field) {
 			if (frm.fields_dict[field]) frm.toggle_display(field, false);
 		});
 		set_auto_batch_insp_btn(frm)
@@ -471,3 +382,50 @@ function genNum(number, length)
     }
     return str;
 }
+
+function bind_stock_entry_warehouse_filters(frm, rowName) {
+	const grid = frm.fields_dict.items.grid;
+	['s_warehouse', 't_warehouse'].forEach(function (fieldname) {
+		const field = grid.get_field(fieldname);
+		const original = field.get_query;
+		if (!original || !original.qlWarehouseFilter) {
+			const query = function (doc, cdt, cdn) {
+				const minimum = doc.occupancy_filter;
+				const byItem = fieldname === 's_warehouse' && Number(doc.item_code_filter) === 1;
+				if (!minimum && !byItem) {
+					return typeof original === 'function' ? original.call(this, doc, cdt, cdn) : original;
+				}
+
+				const filters = {company: doc.company, source: fieldname === 's_warehouse' ? 1 : 0};
+				if (minimum) filters.min_free_space = minimum;
+				if (byItem) {
+					const row = (locals[cdt] || {})[cdn];
+					filters.item_code_filter = 1;
+					filters.item_code = row && row.item_code;
+				}
+				return {query: 'ql.ql.stock_entry.pallet_warehouse_query', filters: filters};
+			};
+			query.qlWarehouseFilter = true;
+			frm.set_query(fieldname, 'items', query);
+		}
+
+		// v12 copies the query into active editors and caches by search text.
+		(grid.grid_rows || []).forEach(function (row) {
+			if (rowName && row.doc.name !== rowName) return;
+			const column = (row.columns || {})[fieldname];
+			const inline = (row.on_grid_fields_dict || {})[fieldname] || (column && column.field);
+			const expanded = row.grid_form && row.grid_form.fields_dict[fieldname];
+			[inline, expanded].forEach(function (control) {
+				if (!control) return;
+				control.get_query = field.get_query;
+				if (control.$input) control.$input.cache = {};
+			});
+		});
+	});
+}
+
+frappe.ui.form.on('Stock Entry Detail', {
+	item_code(frm, cdt, cdn) {
+		if (Number(frm.doc.item_code_filter)) bind_stock_entry_warehouse_filters(frm, cdn);
+	}
+});
