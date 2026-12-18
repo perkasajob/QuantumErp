@@ -111,9 +111,6 @@ doc_events = {
 	"Material Request": {
 		"validate": "ql.ql.buying.update_completed_with_draft_qty"
 	},
-	"Workstation": {
-		"on_update": "ql.ql.workstation.update_routing_basic_cost",
-	},
 	"Purchase Receipt": {
 		"on_submit":"ql.ql.stock.purchase_receipt_on_submit",
 		"validate":"ql.ql.validation.purchase_receipt_validate",
@@ -172,6 +169,7 @@ override_whitelisted_methods = {
 }
 
 override_doctype_class = {
+	'Workstation': 'ql.ql.workstation.QLWorkstation',
 	'BOM': 'ql.ql.bom.QLBOM',
 	'Work Order': 'ql.ql.work_order.QLWorkOrder',
 	'Job Card': 'ql.ql.job_card.QLJobCard',
