@@ -37,11 +37,22 @@ class TestPalletOccupancy(unittest.TestCase):
         self.assertEqual(pallet_updates([item("W", "A", "", "100%"), item("W", "W")],
                                         {}, self.w)[1], {"A": "100%"})
 
-    def test_legacy_reversal(self):
-        doc = frappe._dict(pallet=[frappe._dict(pallet="A", occupancy="25%", occupancy_out="0")])
-        self.assertEqual(posted_pallet_changes(doc), {"A": 25})
-        doc.pallet = [frappe._dict(s_pallet="A", t_pallet="B", occupancy_in="50%", occupancy_out="25%")]
-        self.assertEqual(posted_pallet_changes(doc), {"A": -25, "B": 50})
+    def test_saved_item_warehouses_only(self):
+        doc = frappe._dict(name="STE-1")
+        doc["items"] = [item("A", "B", "25%", "25%"), item("A", "B", "25%", "50%", 2)]
+        self.assertEqual(posted_pallet_changes(doc), {"A": -50, "B": 75})
+        for row in (item("A", "B"), item(out="25%")):
+            doc["items"] = [row]
+            with self.assertRaises(frappe.ValidationError):
+                posted_pallet_changes(doc)
+
+    def test_type_decides_even_when_name_looks_like_a_pallet(self):
+        self.w["A.01B.02.05"] = self.w["W"]
+        rows = [item("A.01B.02.05", "B", "0%", "25%"), item("B", "A.01B.02.05")]
+        with self.assertRaises(frappe.ValidationError):
+            pallet_updates(rows, {}, self.w)
+        self.assertEqual(pallet_updates([rows[0], item(target="A.01B.02.05")], {}, self.w)[1],
+                         {"B": "75%"})
 
     def test_edit_and_reversal_preserve_other_movements(self):
         self.w["A"].occupancy = "75%"
