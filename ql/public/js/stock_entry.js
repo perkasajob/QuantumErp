@@ -398,7 +398,7 @@ function bind_stock_entry_warehouse_filters(frm, rowName) {
 		const original = field.get_query;
 		if (!original || !original.qlWarehouseFilter) {
 			const query = function (doc, cdt, cdn) {
-				const minimum = doc.occupancy_filter;
+				const minimum = fieldname === 't_warehouse' ? doc.occupancy_filter : null;
 				const byItem = fieldname === 's_warehouse' && Number(doc.item_code_filter) === 1;
 				if (!minimum && !byItem) {
 					return typeof original === 'function' ? original.call(this, doc, cdt, cdn) : original;
