@@ -402,6 +402,7 @@ function bind_stock_entry_warehouse_filters(frm, rowName) {
 					const row = (locals[cdt] || {})[cdn];
 					filters.item_code_filter = 1;
 					filters.item_code = row && row.item_code;
+					if (row && row.batch_no) filters.batch_no = row.batch_no;
 				}
 				return {query: 'ql.ql.stock_entry.pallet_warehouse_query', filters: filters};
 			};
@@ -424,8 +425,11 @@ function bind_stock_entry_warehouse_filters(frm, rowName) {
 	});
 }
 
+function refresh_source_warehouse_filter(frm, cdt, cdn) {
+	if (Number(frm.doc.item_code_filter)) bind_stock_entry_warehouse_filters(frm, cdn);
+}
+
 frappe.ui.form.on('Stock Entry Detail', {
-	item_code(frm, cdt, cdn) {
-		if (Number(frm.doc.item_code_filter)) bind_stock_entry_warehouse_filters(frm, cdn);
-	}
+	item_code: refresh_source_warehouse_filter,
+	batch_no: refresh_source_warehouse_filter
 });
