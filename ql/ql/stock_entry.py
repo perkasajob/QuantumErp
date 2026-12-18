@@ -39,7 +39,7 @@ form_grid_templates = {
 	"items": "templates/form_grid/stock_entry_grid.html"
 }
 
-PERCENTAGES = {"0": 0, "25%": 25, "50%": 50, "75%": 75, "100%": 100}
+PERCENTAGES = {"0": 0, "0%": 0, "25%": 25, "50%": 50, "75%": 75, "100%": 100}
 
 
 class QLStockEntry(StockController):
@@ -100,7 +100,15 @@ class QLStockEntry(StockController):
 		if self.purpose == "Material Consumption at Subcontractor":
 			self.validate_scrap()
 		self.create_batch_nr()
-		self.get_pallet_changes()
+		# Keep the previous contribution available for cancellation, but never
+		# carry an obsolete table into a new or amended entry.
+		if self.meta.has_field("pallet"):
+			self.set("pallet", [])
+		if not self.meta.has_field("pallet_occupancy_applied"):
+			frappe.throw(_("Stock Entry requires the hidden pallet_occupancy_applied Check field."))
+		detail = frappe.get_meta("Stock Entry Detail")
+		if not all(detail.has_field(field) for field in ("occupancy_in", "occupancy_out")):
+			frappe.throw(_("Add occupancy_in and occupancy_out to Stock Entry Detail before saving."))
 
 	def on_submit(self):
 
@@ -122,9 +130,6 @@ class QLStockEntry(StockController):
 			self.update_so_in_serial_number()
 			self.update_scrap_percentage()
 			self.update_qi_consume()
-		self.update_warehouse_occupancy()	
-
-
 
 	def on_cancel(self):
 
@@ -145,97 +150,74 @@ class QLStockEntry(StockController):
 		self.delete_auto_created_batches()
 		self.delete_linked_stock_entry()
 		self.update_work_order()
-		self.update_warehouse_occupancy(reverse=True)
+		self.sync_pallet_occupancy(self.get_doc_before_save(), None)
 
-	def update_warehouse_occupancy(self, reverse=False):
-		applied = frappe.utils.cint(self.get("pallet_occupancy_applied"))
-		if (reverse and not applied) or (not reverse and applied):
-			return
+	def on_update(self):
+		# v12 runs on_update on both save and submit, in the same transaction.
+		parent_update = getattr(super(QLStockEntry, self), "on_update", None)
+		if parent_update:
+			parent_update()
+		previous = None if self.flags.in_insert else self.get_doc_before_save()
+		self.sync_pallet_occupancy(previous, self)
 
-		# Shared with validate(): returns {warehouse: (added, freed)}.
-		changes = self.get_pallet_changes()
-		occupancy_changed = False
+	def before_update_after_submit(self):
+		previous = self.get_doc_before_save()
+		if previous:
+			self.pallet_occupancy_applied = previous.get("pallet_occupancy_applied")
+			for field in ("occupancy_in", "occupancy_out", "s_warehouse", "t_warehouse"):
+				if [(r.name, r.get(field) or "") for r in self.items] != [
+					(r.name, r.get(field) or "") for r in previous.items
+				]:
+					frappe.throw(_("Cancel and amend the Stock Entry to change pallet movements."))
 
-		for name in sorted(changes):
-			added, freed = changes[name]
-			if not added and not freed:
-				continue
+	def on_trash(self):
+		if self.docstatus == 0:
+			# Deletion bypasses the normal save timestamp check.
+			current = frappe.db.sql("""
+				SELECT modified FROM `tabStock Entry` WHERE name = %s FOR UPDATE
+			""", (self.name,))
+			if not current or cstr(current[0][0]) != cstr(self.modified):
+				frappe.throw(_("Stock Entry changed. Reload before deleting."))
+			self.sync_pallet_occupancy(self, None)
+		parent_trash = getattr(super(QLStockEntry, self), "on_trash", None)
+		if parent_trash:
+			parent_trash()
 
-			result = frappe.db.sql(
-				"""
-				SELECT warehouse_type, occupancy
-				FROM `tabWarehouse`
-				WHERE name = %s
-				FOR UPDATE
-				""",
-				(name,),
-				as_dict=True,
-			)
+	def sync_pallet_occupancy(self, previous, entry):
+		old = {}
+		if previous and cint(previous.get("pallet_occupancy_applied")):
+			old = posted_pallet_changes(previous)
 
-			if not result or result[0].warehouse_type != "PALLET":
-				frappe.throw(_("Warehouse {0} must be of type PALLET.").format(name))
+		rows = entry.get("items") if entry is not None else []
+		names = set(old)
+		for row in rows:
+			names.update(name for name in (row.s_warehouse, row.t_warehouse) if name)
 
-			current = read_percentage(
-				result[0].occupancy, _("Warehouse Occupancy"), name
-			)
+		# Lock in a consistent order before reading any balances.
+		warehouses = {}
+		if names:
+			records = frappe.db.sql("""
+				SELECT name, warehouse_type, occupancy FROM `tabWarehouse`
+				WHERE name IN %s ORDER BY name FOR UPDATE
+			""", (tuple(sorted(names)),), as_dict=True)
+			warehouses = {row.name: row for row in records}
 
-			if reverse:
-				added, freed = freed, added
+		changes, updates = pallet_updates(rows, old, warehouses)
+		if entry is not None and previous and not old and previous.get("pallet"):
+			# Do not silently discard percentages on pre-upgrade drafts.
+			for row in previous.get("pallet"):
+				for link, field, sign in (("s_pallet", "occupancy_out", -1), ("t_pallet", "occupancy_in", 1)):
+					name = row.get(link) or row.get("pallet")
+					value = row.get(field) or (row.get("occupancy") if sign == 1 else None)
+					if read_percentage(value, field, name) and sign * changes.get(name, 0) <= 0:
+						frappe.throw(_("Old draft: transfer {0} for {1} to Items ({2}) before saving.").format(value, name, field))
+		for name, value in updates.items():
+			frappe.db.set_value("Warehouse", name, "occupancy", value)
 
-			updated = current - freed + added
-
-			if updated < 0 or updated > 100:
-				frappe.throw(
-					_("Pallet {0}: current {1}%, freeing {2}% and adding {3}% "
-					"would result in {4}%. Occupancy must be between 0% and 100%.")
-					.format(name, current, freed, added, updated)
-				)
-
-			if updated != current:
-				value = "{}%".format(updated) if updated else "0"
-				frappe.db.set_value("Warehouse", name, "occupancy", value)
-				occupancy_changed = True
-
-		if reverse or occupancy_changed:
-			self.db_set(
-				"pallet_occupancy_applied",
-				0 if reverse else 1,
-				update_modified=False,
-			)
-
-	def get_pallet_changes(self):
-		sources = {item.s_warehouse for item in self.items if item.s_warehouse}
-		targets = {item.t_warehouse for item in self.items if item.t_warehouse}
-		used_warehouses = sources | targets
-		changes = {}
-
-		for row in self.get("pallet") or []:
-			name = row.pallet
-
-			if not name or name not in used_warehouses:
-				frappe.throw(
-					_("Pallet row {0}: warehouse is not used in Items.").format(row.idx)
-				)
-
-			if name in changes:
-				frappe.throw(_("Pallet {0} appears more than once.").format(name))
-
-			added = read_percentage(row.occupancy, _("Space Added"), name)
-			freed = read_percentage(row.get("occupancy_out"), _("Space Freed"), name)
-
-			if added and name not in targets:
-				frappe.throw(
-					_("Pallet {0} must be a target to add occupancy.").format(name)
-				)
-
-			if freed and name not in sources:
-				frappe.throw(
-					_("Pallet {0} must be a source to free occupancy.").format(name)
-				)
-
-			changes[name] = (added, freed)
-
-		return changes						
+		if entry is not None or self.docstatus == 2:
+			applied = int(bool(changes))
+			if cint(self.get("pallet_occupancy_applied")) != applied:
+				self.db_set("pallet_occupancy_applied", applied, update_modified=False)
 
 	def set_job_card_data(self):
 		if self.job_card and not self.work_order:
@@ -1916,6 +1898,72 @@ def make_good_receipt(source_name, target_doc=None):
 
 	return doclist
 
+def posted_pallet_changes(doc):
+	"""Read only the persisted contribution, never the incoming client flag."""
+	changes = {}
+	for row in doc.get("items") or []:
+		for link, field, sign in PALLET_SIDES:
+			name = row.get(link)
+			amount = read_percentage(row.get(field), field, name)
+			if amount:
+				changes[name] = changes.get(name, 0) + sign * amount
+	if changes:
+		return changes
+
+	# Earlier submitted entries used one pallet row or separate source/target links.
+	for row in doc.get("pallet") or []:
+		for name, value, sign in (
+			(row.get("s_pallet") or row.get("pallet"), row.get("occupancy_out"), -1),
+			(row.get("t_pallet") or row.get("pallet"), row.get("occupancy_in") or row.get("occupancy"), 1),
+		):
+			amount = read_percentage(value, _("Legacy occupancy"), name)
+			if amount:
+				changes[name] = changes.get(name, 0) + sign * amount
+	if not changes:
+		frappe.throw(_("Cannot identify the applied pallet movement for {0}. Check the original rows.").format(doc.name))
+	return changes
+
+
+PALLET_SIDES = (
+	("s_warehouse", "occupancy_out", -1),
+	("t_warehouse", "occupancy_in", 1),
+)
+
+
+def pallet_updates(rows, old, warehouses):
+	"""Return signed totals and validated warehouse writes for this revision."""
+	changes, sides, updates = {}, {}, {}
+	for row in rows:
+		for link, field, sign in PALLET_SIDES:
+			name = row.get(link)
+			amount = read_percentage(row.get(field), field, name)
+			warehouse = warehouses.get(name)
+			if not warehouse or (warehouse.warehouse_type or "").upper() != "PALLET":
+				if amount:
+					frappe.throw(_("Row {0}: {1} requires a PALLET warehouse in {2}.").format(row.idx, field, link))
+				continue
+			if name in sides and sides[name][0] != sign:
+				frappe.throw(_("Pallet {0} cannot be both source and target (rows {1} and {2}).").format(
+					name, sides[name][1], row.idx))
+			sides[name] = (sign, row.idx)
+			if amount:
+				changes[name] = changes.get(name, 0) + sign * amount
+
+	for name in sorted(set(old) | set(changes)):
+		warehouse = warehouses.get(name)
+		if not warehouse or (warehouse.warehouse_type or "").upper() != "PALLET":
+			frappe.throw(_("Cannot reverse movement for {0}. Check its PALLET type.").format(name))
+		current = read_percentage(warehouse.occupancy, _("Warehouse Occupancy"), name)
+		delta = changes.get(name, 0) - old.get(name, 0)
+		result = current + delta
+		if not 0 <= result <= 100:
+			frappe.throw(_("Pallet {0}: current {1}%, change {2}%, result {3}%. Allowed range is 0% to 100%.").format(
+				name, current, delta, result))
+		if delta:
+			updates[name] = "{}%".format(result) if result else "0"
+	return changes, updates
+
+
 def read_percentage(value, field_label, warehouse):
     if value is None or value == "":
         return 0
@@ -1935,7 +1983,9 @@ def pallet_warehouse_query(doctype, txt, searchfield, start, page_len, filters):
         filters = frappe.parse_json(filters)
 
     filters = filters or {}
-    selected = filters.get("occupancy")
+    selected = filters.get("min_free_space", filters.get("occupancy"))
+    if selected == "0%":
+        selected = "0"
     company = filters.get("company")
 
     if doctype != "Warehouse" or not company:
@@ -1944,22 +1994,23 @@ def pallet_warehouse_query(doctype, txt, searchfield, start, page_len, filters):
     if selected not in PERCENTAGES:
         return []
 
-    max_occupancy = PERCENTAGES[selected]
+    minimum_free = PERCENTAGES[selected]
     allowed_values = [
         label for label, percent in PERCENTAGES.items()
-        if percent <= 100-max_occupancy
+        if 100 - percent >= minimum_free
     ]
 
     warehouse_filters = [
         ["Warehouse", "company", "=", company],
-        ["Warehouse", "warehouse_type", "=", "PALLET"],
         ["Warehouse", "is_group", "=", 0],
         ["Warehouse", "disabled", "=", 0],
         ["Warehouse", "name", "like", "{}%".format(txt or "")],
     ]
 
-    # Include pallets within the selected limit and pallets with blank occupancy.
+    # Only pallets need enough free space. Untyped warehouses also qualify.
     or_filters = [
+        ["Warehouse", "warehouse_type", "!=", "PALLET"],
+        ["Warehouse", "warehouse_type", "is", "not set"],
         ["Warehouse", "occupancy", "in", allowed_values],
         ["Warehouse", "occupancy", "is", "not set"],
     ]
@@ -1968,13 +2019,18 @@ def pallet_warehouse_query(doctype, txt, searchfield, start, page_len, filters):
         "Warehouse",
         filters=warehouse_filters,
         or_filters=or_filters,
-        fields=["name", "occupancy"],
+        fields=["name", "warehouse_type", "occupancy"],
         order_by="name asc",
         limit_start=max(0, frappe.utils.cint(start)),
         limit_page_length=min(100, max(1, frappe.utils.cint(page_len))),
     )
 
-    return [
-        (row.name, _("Occupancy {0}").format(row.occupancy or "0"))
-        for row in warehouses
-    ]
+    results = []
+    for row in warehouses:
+        if (row.warehouse_type or "").upper() != "PALLET":
+            results.append((row.name, row.warehouse_type or ""))
+            continue
+
+        used = PERCENTAGES[row.occupancy or "0"]
+        results.append((row.name, _("Free {0}%").format(100 - used)))
+    return results
