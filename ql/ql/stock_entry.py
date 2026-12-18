@@ -100,10 +100,6 @@ class QLStockEntry(StockController):
 		if self.purpose == "Material Consumption at Subcontractor":
 			self.validate_scrap()
 		self.create_batch_nr()
-		# Keep the previous contribution available for cancellation, but never
-		# carry an obsolete table into a new or amended entry.
-		if self.meta.has_field("pallet"):
-			self.set("pallet", [])
 		if not self.meta.has_field("pallet_occupancy_applied"):
 			frappe.throw(_("Stock Entry requires the hidden pallet_occupancy_applied Check field."))
 		detail = frappe.get_meta("Stock Entry Detail")
@@ -203,14 +199,6 @@ class QLStockEntry(StockController):
 			warehouses = {row.name: row for row in records}
 
 		changes, updates = pallet_updates(rows, old, warehouses)
-		if entry is not None and previous and not old and previous.get("pallet"):
-			# Do not silently discard percentages on pre-upgrade drafts.
-			for row in previous.get("pallet"):
-				for link, field, sign in (("s_pallet", "occupancy_out", -1), ("t_pallet", "occupancy_in", 1)):
-					name = row.get(link) or row.get("pallet")
-					value = row.get(field) or (row.get("occupancy") if sign == 1 else None)
-					if read_percentage(value, field, name) and sign * changes.get(name, 0) <= 0:
-						frappe.throw(_("Old draft: transfer {0} for {1} to Items ({2}) before saving.").format(value, name, field))
 		for name, value in updates.items():
 			frappe.db.set_value("Warehouse", name, "occupancy", value)
 
@@ -1905,22 +1893,12 @@ def posted_pallet_changes(doc):
 		for link, field, sign in PALLET_SIDES:
 			name = row.get(link)
 			amount = read_percentage(row.get(field), field, name)
-			if amount:
-				changes[name] = changes.get(name, 0) + sign * amount
-	if changes:
-		return changes
-
-	# Earlier submitted entries used one pallet row or separate source/target links.
-	for row in doc.get("pallet") or []:
-		for name, value, sign in (
-			(row.get("s_pallet") or row.get("pallet"), row.get("occupancy_out"), -1),
-			(row.get("t_pallet") or row.get("pallet"), row.get("occupancy_in") or row.get("occupancy"), 1),
-		):
-			amount = read_percentage(value, _("Legacy occupancy"), name)
+			if amount and not name:
+				frappe.throw(_("Row {0}: missing {1} for saved {2}.").format(row.idx, link, field))
 			if amount:
 				changes[name] = changes.get(name, 0) + sign * amount
 	if not changes:
-		frappe.throw(_("Cannot identify the applied pallet movement for {0}. Check the original rows.").format(doc.name))
+		frappe.throw(_("Stock Entry {0} has applied occupancy but no saved item movements. Reconcile the original occupancy before continuing.").format(doc.name))
 	return changes
 
 
