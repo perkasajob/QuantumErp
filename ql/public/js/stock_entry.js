@@ -1,5 +1,13 @@
 frappe.ui.form.on('Stock Entry', {
+	setup(frm) {
+		$(frm.wrapper).on('grid-row-render.qlOccupancy', function (event, view) {
+			if (view.grid === frm.fields_dict.items.grid && view.doc) {
+				set_item_occupancy_access(frm, view.doc, view);
+			}
+		});
+	},
 	onload(frm){
+		frm._qlWarehouseTypes = new Map();
 		frm.set_indicator_formatter('item_code',
 			function(doc) {
 				if (!doc.s_warehouse) {
@@ -429,7 +437,90 @@ function refresh_source_warehouse_filter(frm, cdt, cdn) {
 	if (Number(frm.doc.item_code_filter)) bind_stock_entry_warehouse_filters(frm, cdn);
 }
 
+// Batch the distinct warehouse names requested during one grid render.
+function occupancy_warehouse_type(frm, name) {
+	const cache = frm._qlWarehouseTypes || (frm._qlWarehouseTypes = new Map());
+	if (cache.has(name)) return cache.get(name);
+
+	const result = new Promise(resolve => {
+		if (!cache.pending) {
+			cache.pending = new Map();
+			Promise.resolve().then(() => {
+				const pending = cache.pending;
+				delete cache.pending;
+				const names = Array.from(pending.keys());
+				frappe.call({
+					method: 'frappe.client.get_list',
+					args: {
+						doctype: 'Warehouse',
+						fields: ['name', 'warehouse_type'],
+						filters: [['name', 'in', names]],
+						limit_page_length: names.length
+					},
+					callback(r) {
+						const types = new Map((r.message || []).map(w => [w.name, w.warehouse_type]));
+						for (const [key, done] of pending) {
+							if (!types.has(key)) cache.delete(key);
+							done(types.has(key) ? (types.get(key) || '').toUpperCase() === 'PALLET' : null);
+						}
+					},
+					error() {
+						for (const [key, done] of pending) {
+							cache.delete(key);
+							done(null);
+						}
+					}
+				});
+			});
+		}
+		cache.pending.set(name, resolve);
+	});
+	cache.set(name, result);
+	return result;
+}
+
+function set_occupancy_editable(view, field, editable) {
+	if (!view) return;
+	// v12 creates inline controls lazily. Keep each row's field definition local.
+	const column = (view.columns || {})[field];
+	if (column && column.df) {
+		column.df = Object.assign({}, column.df, {read_only: editable ? 0 : 1});
+		if (column.field) column.field.df = column.df;
+	}
+	const expanded = view.grid_form && view.grid_form.fields_dict[field];
+	if (expanded) expanded.df = Object.assign({}, expanded.df);
+	view.toggle_editable(field, editable);
+}
+
+function set_item_occupancy_access(frm, row, view, changedLink) {
+	if (!row || Number(frm.doc.docstatus) !== 0) return;
+	const parent = frm.doc;
+	const pairs = [['s_warehouse', 'occupancy_out'], ['t_warehouse', 'occupancy_in']];
+	return Promise.all(pairs.map(async ([link, field]) => {
+		if (changedLink && changedLink !== link) return;
+		const name = row[link];
+		set_occupancy_editable(view, field, false);
+		const pallet = name ? await occupancy_warehouse_type(frm, name) : false;
+		// Ignore late responses after switching documents, rows or warehouses.
+		if (frm.doc !== parent || Number(parent.docstatus) !== 0 || row[link] !== name
+			|| (view && view.doc !== row) || !locals[row.doctype] || locals[row.doctype][row.name] !== row) return;
+		if (pallet) set_occupancy_editable(view, field, true);
+		if (changedLink && pallet === false && parseFloat(row[field]) > 0) {
+			return frappe.model.set_value(row.doctype, row.name, field, '0%');
+		}
+	}));
+}
+
+function refresh_item_occupancy_access(frm, cdt, cdn, changedLink) {
+	const grid = frm.fields_dict.items.grid;
+	const view = (grid.grid_rows_by_docname || {})[cdn];
+	return set_item_occupancy_access(frm, locals[cdt][cdn], view, changedLink);
+}
+
 frappe.ui.form.on('Stock Entry Detail', {
+	s_warehouse: (frm, cdt, cdn) => refresh_item_occupancy_access(frm, cdt, cdn, 's_warehouse'),
+	t_warehouse: (frm, cdt, cdn) => refresh_item_occupancy_access(frm, cdt, cdn, 't_warehouse'),
+	form_render: (frm, cdt, cdn) => refresh_item_occupancy_access(frm, cdt, cdn),
 	item_code: refresh_source_warehouse_filter,
 	batch_no: refresh_source_warehouse_filter
 });
