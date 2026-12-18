@@ -42,7 +42,7 @@ class QLBOM(BOM):
         if not fields:
             return
 
-        # Match the ordering and filters used by ERPNext v12.
+        # Match the ordering and filters used.
         rows = frappe.get_all(
             "BOM Operation",
             filters={"parenttype": "Routing", "parent": self.routing},
@@ -58,7 +58,7 @@ class QLBOM(BOM):
 
         set_worker_standard_time(self)
 
-        # Match the v12 BOM form calculation, including zero rates and times.
+        # Match the BOM form calculation, including zero rates and times.
         self.operating_cost = self.base_operating_cost = 0
         conversion = flt(self.conversion_rate)
         for row in self.operations:

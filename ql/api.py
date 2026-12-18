@@ -137,7 +137,7 @@ def create_journal_entry(
 def get_item_costs(from_date=None, to_date=None):
 	"""
 	Extracts native valuation rate and calculates pure variable COGS 
-	(materials + direct labor from Workstation) per manufactured piece in v12.
+	(materials + direct labor from Workstation) per manufactured piece.
 	"""
 	items = frappe.db.sql("""
 		SELECT 

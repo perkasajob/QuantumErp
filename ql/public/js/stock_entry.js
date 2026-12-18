@@ -409,7 +409,7 @@ function bind_stock_entry_warehouse_filters(frm, rowName) {
 			frm.set_query(fieldname, 'items', query);
 		}
 
-		// v12 copies the query into active editors and caches by search text.
+		// copies the query into active editors and caches by search text.
 		(grid.grid_rows || []).forEach(function (row) {
 			if (rowName && row.doc.name !== rowName) return;
 			const column = (row.columns || {})[fieldname];

@@ -556,7 +556,7 @@ def generate_mr_plan(doc):
 
 @frappe.whitelist()
 def create_material_requests(ppp_name, submit=0):
-	"""Create ERPNext v12 Material Requests grouped by material_request_type from PPP mr_items."""
+	"""Create Material Requests grouped by material_request_type from PPP mr_items."""
 	ppp = frappe.get_doc("Pre Production Plan", ppp_name)
 	ppp.check_permission("write")
 

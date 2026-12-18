@@ -5,7 +5,7 @@ from frappe.utils import flt, now_datetime
 
 class QLWorkstation(Workstation):
     def update_bom_operation(self):
-        """Replace v12's unscoped write to the shared BOM Operation table."""
+        """Replace unscoped write to the shared BOM Operation table."""
         meta = frappe.get_meta("BOM Operation")
         if not all(meta.has_field(field) for field in ("basic_cost", "wage", "worker")):
             return
