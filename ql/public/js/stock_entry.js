@@ -24,65 +24,6 @@ frappe.ui.form.on('Stock Entry', {
 			frappe.set_route('Form', newdoc.doctype, newdoc.name);
 		});
 	},
-	get_pallets: function (frm) {
-		
-        if (frm.doc.docstatus !== 0) return;
-
-        const sources = new Set();
-        const targets = new Set();
-
-        (frm.doc.items || []).forEach(function (item) {
-            if (item.s_warehouse) sources.add(item.s_warehouse);
-            if (item.t_warehouse) targets.add(item.t_warehouse);
-        });
-
-        const names = Array.from(new Set([...sources, ...targets]));
-
-        function fill_table(pallet_names) {
-            const previous = new Map(
-                (frm.doc.pallet || []).map(row => [row.pallet, row])
-            );
-
-            frm.clear_table('pallet');
-
-            names.filter(name => pallet_names.has(name)).forEach(function (name) {
-                const old = previous.get(name) || {};
-                const row = frm.add_child('pallet');
-
-                row.pallet = name;
-                row.occupancy = targets.has(name) ? (old.occupancy || '0') : '0';
-                row.occupancy_out = sources.has(name) ? (old.occupancy_out || '0') : '0';
-            });
-			console.log("get pallets")
-			console.log(names)
-
-            frm.refresh_field('pallet');
-            frm.dirty();
-        }
-
-        if (!names.length) {
-            fill_table(new Set());
-            return;
-        }
-
-        return frappe.call({
-            method: 'frappe.client.get_list',
-            args: {
-                doctype: 'Warehouse',
-                fields: ['name'],
-                filters: {
-                    name: ['in', names],
-                    warehouse_type: 'Pallet'
-                },
-                limit_page_length: names.length
-            },
-            callback: function (r) {
-                if (!r.exc) {
-                    fill_table(new Set((r.message || []).map(row => row.name)));
-                }
-            }
-        });
-    },
 	setup: function (frm) {
 		const grid = frm.fields_dict.items.grid;		
 	
@@ -91,10 +32,10 @@ frappe.ui.form.on('Stock Entry', {
 			const previous_query = field.get_query;
 	
 			field.get_query = function (doc, cdt, cdn) {
-				const maximum = frm._pallet_occupancy_filter;
+				const minimumFree = frm._pallet_min_free_space;
 	
 				// Use the original Warehouse search until the user applies a filter.
-				if (maximum == null) {
+				if (minimumFree == null) {
 					if (typeof previous_query === 'function') {
 						return previous_query.call(this, doc, cdt, cdn);
 					}
@@ -105,7 +46,7 @@ frappe.ui.form.on('Stock Entry', {
 					query: 'ql.ql.stock_entry.pallet_warehouse_query',
 					filters: {
 						company: doc.company,
-						occupancy: maximum
+						min_free_space: minimumFree
 					}
 				};
 			};
@@ -122,28 +63,28 @@ frappe.ui.form.on('Stock Entry', {
 			title: __('Filter Pallet Warehouses'),
 			fields: [
 				{
-					fieldname: 'occupancy',
+					fieldname: 'min_free_space',
 					fieldtype: 'Select',
-					label: __('Maximum Occupancy'),
-					options: ['0', '25%', '50%', '75%', '100%'].join('\n'),
-					default: frm._pallet_occupancy_filter || '0',
+					label: __('Minimum Free Space'),
+					options: ['25%', '50%', '75%', '100%'].join('\n'),
+					default: frm._pallet_min_free_space || '25%',
 					reqd: 1
 				}
 			],
 			primary_action_label: __('Apply Filter'),
 			primary_action: function (values) {
-				const maximum = values.occupancy;
+				const minimumFree = values.min_free_space;
 				const grid = frm.fields_dict.items.grid;
 				const fieldnames = ['s_warehouse', 't_warehouse'];
 			
-				frm._pallet_occupancy_filter = maximum;
+				frm._pallet_min_free_space = minimumFree;
 			
 				function warehouse_query() {
 					return {
 						query: 'ql.ql.stock_entry.pallet_warehouse_query',
 						filters: {
 							company: frm.doc.company,
-							occupancy: frm._pallet_occupancy_filter
+							min_free_space: frm._pallet_min_free_space
 						}
 					};
 				}
@@ -171,7 +112,7 @@ frappe.ui.form.on('Stock Entry', {
 			
 				dialog.hide();
 				frappe.show_alert({
-					message: __('Maximum pallet occupancy set to {0}.', [maximum]),
+					message: __('Minimum free pallet space set to {0}.', [minimumFree]),
 					indicator: 'green'
 				});
 			}
@@ -181,6 +122,10 @@ frappe.ui.form.on('Stock Entry', {
 	},
 
 	refresh(frm) {
+		// Keep historical child records available to the server for reversals.
+		['get_pallets', 'pallet', 'pallet_occupancy_applied'].forEach(function (field) {
+			if (frm.fields_dict[field]) frm.toggle_display(field, false);
+		});
 		set_auto_batch_insp_btn(frm)
 		set_vol_calc(frm)
 		frm.add_custom_button(__('Good Receipt'), () => {
