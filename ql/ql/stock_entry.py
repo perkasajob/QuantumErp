@@ -1969,14 +1969,8 @@ def pallet_warehouse_query(doctype, txt, searchfield, start, page_len, filters):
     if doctype != "Warehouse" or not company:
         return []
 
-    if selected not in PERCENTAGES:
+    if selected and selected not in PERCENTAGES:
         return []
-
-    minimum_free = PERCENTAGES[selected]
-    allowed_values = [
-        label for label, percent in PERCENTAGES.items()
-        if 100 - percent >= minimum_free
-    ]
 
     warehouse_filters = [
         ["Warehouse", "company", "=", company],
@@ -1985,13 +1979,39 @@ def pallet_warehouse_query(doctype, txt, searchfield, start, page_len, filters):
         ["Warehouse", "name", "like", "{}%".format(txt or "")],
     ]
 
-    # Only pallets need enough free space. Untyped warehouses also qualify.
-    or_filters = [
-        ["Warehouse", "warehouse_type", "!=", "PALLET"],
-        ["Warehouse", "warehouse_type", "is", "not set"],
-        ["Warehouse", "occupancy", "in", allowed_values],
-        ["Warehouse", "occupancy", "is", "not set"],
-    ]
+    if cint(filters.get("source")):
+        excluded = frappe.db.get_single_value("Stock Settings", "sample_retention_warehouse")
+        if excluded:
+            warehouse_filters.append(["Warehouse", "name", "!=", excluded])
+
+        if cint(filters.get("item_code_filter")):
+            item_code = filters.get("item_code")
+            if not isinstance(item_code, str) or not item_code.strip():
+                return []
+            # Apply before Warehouse pagination, respecting Bin read permissions.
+            bins = frappe.get_list(
+                "Bin", fields=["warehouse"],
+                filters={"item_code": item_code, "actual_qty": [">", 0]},
+                limit_page_length=0,
+            )
+            if not bins:
+                return []
+            warehouse_filters.append(["Warehouse", "name", "in", [b.warehouse for b in bins]])
+
+    or_filters = []
+    if selected:
+        minimum_free = PERCENTAGES[selected]
+        allowed_values = [
+            label for label, percent in PERCENTAGES.items()
+            if 100 - percent >= minimum_free
+        ]
+        # Only PALLET warehouses must satisfy the minimum free space.
+        or_filters = [
+            ["Warehouse", "warehouse_type", "!=", "PALLET"],
+            ["Warehouse", "warehouse_type", "is", "not set"],
+            ["Warehouse", "occupancy", "in", allowed_values],
+            ["Warehouse", "occupancy", "is", "not set"],
+        ]
 
     warehouses = frappe.get_list(
         "Warehouse",
