@@ -1996,7 +1996,25 @@ def pallet_warehouse_query(doctype, txt, searchfield, start, page_len, filters):
             )
             if not bins:
                 return []
-            warehouse_filters.append(["Warehouse", "name", "in", [b.warehouse for b in bins]])
+            names = [b.warehouse for b in bins]
+            batch_no = filters.get("batch_no")
+            if batch_no:
+                if not isinstance(batch_no, str) or not batch_no.strip():
+                    return []
+                # Bin holds total item stock. Net the selected batch's ledger
+                # movements per warehouse before paginating the link results.
+                balances = frappe.db.sql("""
+                    SELECT warehouse
+                    FROM `tabStock Ledger Entry`
+                    WHERE batch_no = %s AND item_code = %s AND company = %s
+                      AND warehouse IN %s
+                    GROUP BY warehouse
+                    HAVING SUM(actual_qty) > 0
+                """, (batch_no, item_code, company, tuple(names)))
+                names = [row[0] for row in balances]
+                if not names:
+                    return []
+            warehouse_filters.append(["Warehouse", "name", "in", names])
 
     or_filters = []
     if selected:
