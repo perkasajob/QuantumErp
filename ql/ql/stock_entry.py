@@ -1961,7 +1961,8 @@ def pallet_warehouse_query(doctype, txt, searchfield, start, page_len, filters):
         filters = frappe.parse_json(filters)
 
     filters = filters or {}
-    selected = filters.get("min_free_space", filters.get("occupancy"))
+    source = cint(filters.get("source"))
+    selected = None if source else filters.get("min_free_space", filters.get("occupancy"))
     if selected == "0%":
         selected = "0"
     company = filters.get("company")
@@ -1979,7 +1980,7 @@ def pallet_warehouse_query(doctype, txt, searchfield, start, page_len, filters):
         ["Warehouse", "name", "like", "{}%".format(txt or "")],
     ]
 
-    if cint(filters.get("source")):
+    if source:
         excluded = frappe.db.get_single_value("Stock Settings", "sample_retention_warehouse")
         if excluded:
             warehouse_filters.append(["Warehouse", "name", "!=", excluded])
